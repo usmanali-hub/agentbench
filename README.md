@@ -6,9 +6,11 @@
 
 **Score agent runs, catch drift before users do.**
 
+**Live demo:** https://usmanali-hub.github.io/agentbench/ (static page, synthetic sample numbers, slider shows the drift threshold)
+
 Demo testing hides regressions. An agent can sound right while tool calls, cost, and latency get worse. agentbench reads run traces from JSONL, scores them, and compares a new set against a baseline. It answers: how often does the agent succeed, how does it fail, and did the latest change make it worse.
 
-**Proof on bundled samples:** success rate **97.5% → 72.5%** caught as DRIFT, tool accuracy 100.0% → 94.7%, p95 latency 3081 ms → 6573 ms, cost per success $0.0150 → $0.0205. 31 tests pass. Sample data is synthetic, stated plainly in Limits below.
+**Proof on bundled samples:** success rate **97.5% → 72.5%** caught as DRIFT, tool accuracy 100.0% → 94.7%, p95 latency 3081 ms → 6573 ms, cost per success $0.0150 → $0.0205. 31 tests pass. Sample data is synthetic — no real users, no production traces. See Limits, and `examples/failure-case-format.md` for turning a real failure into a regression case.
 
 ```bash
 git clone https://github.com/usmanali-hub/agentbench
