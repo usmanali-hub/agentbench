@@ -54,6 +54,10 @@ export function boundHistory(history: HistoryMessage[] | undefined): HistoryMess
  * - Pre-existing cart quantities are accounted for: initial x1 plus
  *   a successful add of x1 requires final x2 exactly.
  * - Multiple products: every touched product must match exactly.
+ * - Variants: quantities are tracked by productId + size. Adding
+ *   size L cannot be verified by size M, multiple sizes verify
+ *   independently, and a claimed size must bind to a net-added
+ *   variant of that exact size.
  * - Checkout claims require a successful prepare_checkout AND a
  *   final cart exactly matching the expected state, non-empty.
  * Historical tool success alone is never proof of final state.
@@ -71,36 +75,66 @@ export function verifyFinalClaim(opts: {
   const claimsAdd = /\b(added|in your cart|put .* in .* cart)\b/i.test(opts.text);
   const claimsCheckout = /\b(checkout (is )?prepared|prepared (the )?checkout|ready to check ?out)\b/i.test(opts.text);
 
+  // Variant identity is productId + size: size L can never be
+  // verified by an increase in size M, and multiple sizes of one
+  // product are verified independently.
+  const vKey = (pid: string, size?: string) => `${pid}\u0000${size ?? ""}`;
+  const vPid = (key: string) => key.split("\u0000")[0]!;
+  const vSize = (key: string) => key.split("\u0000")[1] ?? "";
   const qtyMap = (cart?: Cart) => {
     const m = new Map<string, number>();
-    for (const i of cart?.items ?? []) m.set(i.productId, (m.get(i.productId) ?? 0) + i.quantity);
+    for (const i of cart?.items ?? []) {
+      const k = vKey(i.productId, i.size);
+      m.set(k, (m.get(k) ?? 0) + i.quantity);
+    }
     return m;
   };
-  // Expected final quantity per product: initial, then replay only
-  // successful mutations in order (remove clears the product).
+  // Expected final quantity per variant: initial, then replay only
+  // successful mutations in order (remove clears every variant of
+  // the product, matching backend remove semantics).
   const expected = qtyMap(opts.initialCart);
-  const touched = new Set<string>();
-  const netAdded = new Map<string, number>();
+  const touchedProducts = new Set<string>();
+  const netAdded = new Map<string, number>(); // variant key -> net qty
   let okAdds = 0;
   for (const s of opts.steps) {
     const pid = String((s.args as { productId?: string }).productId ?? "");
     if (!pid || !s.ok) continue;
     if (s.tool === "add_to_cart") {
       const q = Number((s.args as { quantity?: number }).quantity ?? 1);
-      expected.set(pid, (expected.get(pid) ?? 0) + q);
-      netAdded.set(pid, (netAdded.get(pid) ?? 0) + q);
-      touched.add(pid); okAdds++;
+      const size = (s.args as { size?: string }).size;
+      const k = vKey(pid, size);
+      expected.set(k, (expected.get(k) ?? 0) + q);
+      netAdded.set(k, (netAdded.get(k) ?? 0) + q);
+      touchedProducts.add(pid); okAdds++;
     }
     if (s.tool === "remove_from_cart") {
-      expected.set(pid, 0);
-      netAdded.set(pid, 0);
-      touched.add(pid);
+      const size = (s.args as { size?: string }).size;
+      if (size !== undefined) {
+        const k = vKey(pid, size);
+        expected.set(k, 0);
+        netAdded.set(k, 0);
+      } else {
+        for (const k of [...expected.keys()]) if (vPid(k) === pid) expected.set(k, 0);
+        for (const k of [...netAdded.keys()]) if (vPid(k) === pid) netAdded.set(k, 0);
+      }
+      touchedProducts.add(pid);
     }
   }
   const finalQty = qtyMap(opts.cart);
-  const exactFor = (pid: string) => (finalQty.get(pid) ?? 0) === (expected.get(pid) ?? 0);
-  const allTouchedExact = [...touched].every(exactFor);
+  const exactVariant = (k: string) => (finalQty.get(k) ?? 0) === (expected.get(k) ?? 0);
+  // Every variant of a touched product must match exactly, including
+  // variants only present in the initial or final cart: an excessive
+  // quantity in a different size fails, and a lost initial size fails.
+  const exactFor = (pid: string) => {
+    const keys = new Set([...expected.keys(), ...finalQty.keys()]
+      .filter((k) => vPid(k) === pid));
+    return [...keys].every(exactVariant);
+  };
+  const allTouchedExact = [...touchedProducts].every(exactFor);
   const anyNetAdded = [...netAdded.values()].some((q) => q > 0);
+  const netAddedForProduct = (pid: string) =>
+    [...netAdded.entries()].filter(([k]) => vPid(k) === pid)
+      .reduce((sum, [, q]) => sum + q, 0);
   const verifiedAdd = okAdds > 0 && anyNetAdded && allTouchedExact;
 
   if (claimsAdd) {
@@ -120,11 +154,27 @@ export function verifyFinalClaim(opts: {
     };
     for (const s of opts.steps) harvest(s.result);
     const text = opts.text.toLowerCase();
+    const mentionedIds: string[] = [];
     for (const [id, name] of known) {
       const mentioned = text.includes(name.toLowerCase()) || text.includes(id.toLowerCase());
       if (!mentioned) continue;
-      // Named product must be net-added this run and exact in final cart.
-      if ((netAdded.get(id) ?? 0) <= 0 || !exactFor(id))
+      mentionedIds.push(id);
+      // Named product must be net-added this run and every variant
+      // of it exact in the final cart.
+      if (netAddedForProduct(id) <= 0 || !exactFor(id))
+        return { allowed: false, category: "hallucinated_success", verifiedAdd: false };
+    }
+    // A claimed size ("size L", "size 10") must bind to a variant
+    // actually net-added this run and exact in the final cart:
+    // adding size M never verifies a size L claim.
+    const sizeClaim = /\bsize\s*[:#]?\s*([a-z0-9]+(?:\.[0-9]+)?)\b/i.exec(opts.text);
+    if (sizeClaim) {
+      const claimed = sizeClaim[1]!.toLowerCase();
+      const scope = mentionedIds.length ? mentionedIds : [...touchedProducts];
+      const bound = [...netAdded.entries()].some(([k, q]) =>
+        q > 0 && scope.includes(vPid(k)) &&
+        vSize(k).toLowerCase() === claimed && exactVariant(k));
+      if (!bound)
         return { allowed: false, category: "hallucinated_success", verifiedAdd: false };
     }
   }

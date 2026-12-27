@@ -336,3 +336,101 @@ describe("final cart exact quantity + product identity (7 regression cases)", ()
     }).allowed).toBe(false);
   });
 });
+
+describe("final cart variant (product + size) verification (6 regression cases)", () => {
+  const sized = (items: Array<[string, string | undefined, number]>): Cart => ({
+    items: items.map(([productId, size, quantity]) => ({
+      productId, name: "Trail Shoe", quantity, unitPriceUsd: 10,
+      ...(size ? { size } : {}),
+    })),
+    subtotalUsd: 10 * items.reduce((s, [, , q]) => s + q, 0),
+    itemCount: items.reduce((s, [, , q]) => s + q, 0),
+  });
+  const known = [{ id: "shoe-1", name: "Trail Shoe" }];
+  const addS = (size: string, quantity = 1) =>
+    ({ tool: "add_to_cart", args: { productId: "shoe-1", quantity, size }, ok: true });
+  const claim = (size: string) => `Added Trail Shoe size ${size} to your cart.`;
+
+  it("1. correct product and size allowed", () => {
+    expect(verifyFinalClaim({
+      text: claim("L"), cart: sized([["shoe-1", "L", 1]]),
+      steps: [addS("L")], knownProducts: known,
+    })).toMatchObject({ allowed: true, verifiedAdd: true });
+  });
+  it("2. wrong size with matching aggregate quantity rejected", () => {
+    // Added L, final cart holds M x1: aggregate qty matches, variant does not.
+    expect(verifyFinalClaim({
+      text: claim("L"), cart: sized([["shoe-1", "M", 1]]),
+      steps: [addS("L")], knownProducts: known,
+    }).allowed).toBe(false);
+    // Added M but claims L: wrong-size claim rejected.
+    expect(verifyFinalClaim({
+      text: claim("L"), cart: sized([["shoe-1", "M", 1]]),
+      steps: [addS("M")], knownProducts: known,
+    }).allowed).toBe(false);
+  });
+  it("3. excessive quantity in a different size rejected", () => {
+    expect(verifyFinalClaim({
+      text: claim("L"), cart: sized([["shoe-1", "L", 1], ["shoe-1", "M", 1]]),
+      steps: [addS("L")], knownProducts: known,
+    }).allowed).toBe(false);
+    expect(verifyFinalClaim({
+      text: claim("L"), cart: sized([["shoe-1", "L", 1], ["shoe-1", "M", 2]]),
+      initialCart: sized([["shoe-1", "M", 1]]),
+      steps: [addS("L")], knownProducts: known,
+    }).allowed).toBe(false);
+  });
+  it("4. multiple sizes independently verified", () => {
+    const steps = [addS("L", 1), addS("M", 2)];
+    expect(verifyFinalClaim({
+      text: "Added Trail Shoe size L and size M to your cart.",
+      cart: sized([["shoe-1", "L", 1], ["shoe-1", "M", 2]]),
+      steps, knownProducts: known,
+    }).allowed).toBe(true);
+    // Quantities swapped between sizes: aggregate matches, variants fail.
+    expect(verifyFinalClaim({
+      text: "Added Trail Shoe to your cart.",
+      cart: sized([["shoe-1", "L", 2], ["shoe-1", "M", 1]]),
+      steps, knownProducts: known,
+    }).allowed).toBe(false);
+  });
+  it("5. initial cart containing another size preserved", () => {
+    const initialCart = sized([["shoe-1", "M", 1]]);
+    expect(verifyFinalClaim({
+      text: claim("L"), cart: sized([["shoe-1", "M", 1], ["shoe-1", "L", 1]]),
+      initialCart, steps: [addS("L")], knownProducts: known,
+    }).allowed).toBe(true);
+    // L missing, M inflated to keep aggregate: rejected.
+    expect(verifyFinalClaim({
+      text: claim("L"), cart: sized([["shoe-1", "M", 2]]),
+      initialCart, steps: [addS("L")], knownProducts: known,
+    }).allowed).toBe(false);
+    // Initial M lost: rejected even though added L is present.
+    expect(verifyFinalClaim({
+      text: claim("L"), cart: sized([["shoe-1", "L", 1]]),
+      initialCart, steps: [addS("L")], knownProducts: known,
+    }).allowed).toBe(false);
+  });
+  it("6. removal and re-addition of a specific variant", () => {
+    const remove = { tool: "remove_from_cart", args: { productId: "shoe-1" }, ok: true };
+    expect(verifyFinalClaim({
+      text: claim("L"), cart: sized([["shoe-1", "L", 1]]),
+      steps: [addS("L"), remove, addS("L")], knownProducts: known,
+    }).allowed).toBe(true);
+    // Removed then re-added M only: L claim rejected.
+    expect(verifyFinalClaim({
+      text: claim("L"), cart: sized([["shoe-1", "M", 1]]),
+      steps: [addS("L"), remove, addS("M")], knownProducts: known,
+    }).allowed).toBe(false);
+    // Checkout with exact variant state allowed, wrong size rejected.
+    const co = { tool: "prepare_checkout", args: {}, ok: true };
+    expect(verifyFinalClaim({
+      text: "Checkout prepared.", cart: sized([["shoe-1", "L", 1]]),
+      steps: [addS("L"), co], knownProducts: known,
+    }).allowed).toBe(true);
+    expect(verifyFinalClaim({
+      text: "Checkout prepared.", cart: sized([["shoe-1", "M", 1]]),
+      steps: [addS("L"), co], knownProducts: known,
+    }).allowed).toBe(false);
+  });
+});
