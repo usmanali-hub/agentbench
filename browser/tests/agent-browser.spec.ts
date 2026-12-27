@@ -177,6 +177,23 @@ test("browser add idempotency: repeat key no duplicate, new key new operation", 
   } finally { await backend.close(); }
 });
 
+test("browser add idempotency: replay with excessive quantity fails verification", async () => {
+  const backend = await BrowserBackend.create();
+  try {
+    // key-1 records expected qty 1.
+    const first = await backend.addToCart("idem-excess", "bag-1", 1, undefined, "key-1");
+    expect(first.cart.items).toEqual([expect.objectContaining({ productId: "bag-1", quantity: 1 })]);
+    // A different key is a new operation: actual qty becomes 2.
+    const second = await backend.addToCart("idem-excess", "bag-1", 1, undefined, "key-2");
+    expect(second.cart.items).toEqual([expect.objectContaining({ productId: "bag-1", quantity: 2 })]);
+    // Replaying key-1 (expected 1, actual 2) must not report success.
+    await expect(backend.addToCart("idem-excess", "bag-1", 1, undefined, "key-1"))
+      .rejects.toMatchObject({ category: "verification_failed" });
+    expect((await backend.getCart("idem-excess")).cart.items)
+      .toEqual([expect.objectContaining({ productId: "bag-1", quantity: 2 })]);
+  } finally { await backend.close(); }
+});
+
 test("browser add idempotency: timeout after click, retry re-reads cart, no second addition", async () => {
   const backend = await BrowserBackend.create({ addFaultOnce: "timeout_after_click" });
   try {

@@ -184,8 +184,10 @@ export class BrowserBackend implements ShopperBackend {
    * - If a pending operation never landed (cart below expected), the
    *   retry adds only the missing delta and verifies the exact
    *   expected quantity.
-   * - A completed operation whose quantity later dropped is not
-   *   silently re-added on replay; it fails verification, same as the
+   * - Replay requires exact equality with the recorded quantity:
+   *   excessive quantity fails verification, and a completed
+   *   operation whose quantity later changed is not silently
+   *   re-added on replay; it fails verification, same as the
    *   service backend.
    * - Same key, different product/quantity/size: duplicate_operation.
    *   A new key is a genuinely new operation.
@@ -207,11 +209,14 @@ export class BrowserBackend implements ShopperBackend {
             `Idempotency key ${idempotencyKey} already used for a different add`);
         const now = await this.#readCart(sessionId);
         const qty = qtyOf(now, productId, size);
-        if (qty >= record.expectedQty) {
+        if (qty === record.expectedQty) {
           record.state = "done";
           return { cart: toCart(now), verified: true,
             verification: `browser: idempotent replay, cart re-read: ${productId} qty ${qty}, no double-add` };
         }
+        if (qty > record.expectedQty)
+          throw new ShopperError("verification_failed",
+            `Idempotent replay but browser cart qty ${qty} > recorded ${record.expectedQty}`, true);
         if (record.state === "done")
           throw new ShopperError("verification_failed",
             `Idempotent replay but browser cart qty ${qty} < recorded ${record.expectedQty}`, true);
