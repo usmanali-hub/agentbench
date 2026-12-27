@@ -245,3 +245,9 @@ npx playwright install chromium && npm run test:browser
 Limits Phase 3: fixture catalog/storefront, in-memory carts, one MCP cart
 session per server process, no frontend, no real payment, no live-store
 claim. Evaluation depth is Phase 4.
+
+## ShopperOS Phase 4: evaluation
+
+Fixed benchmark `eval/dataset.json` (shopper-benchmark-v1, 16 tasks: discovery, filtering, comparison, selection, cart, multi-step, recovery, unavailable, clarification). `npm run eval` executes actual ShopperOS runs (scripted mock model, labelled mock in traces; tools/catalog/cart verification real), writes traces to `eval/results/traces.jsonl` and report to `eval/results/report.md`. Metrics: task success with Wilson 95% CI, product selection, tool accuracy, argument validity, cart verification, recovery, unnecessary/repeated calls, p50/p95 latency, cost (mock = $0, real-model cost not measured). `eval/baseline.json` + comparison with CI-overlap honesty: no significance claimed on small samples. `npm run eval:ci` enforces `eval/thresholds.json` hard thresholds, latency as warning.
+
+Security note (2026-12-28): fresh-clone execution-risk check reviewed. Root package has no lifecycle scripts; only lockfile install script is optional darwin-only fsevents. No child_process in src/browser/examples/tests. Env keys read only in provider.ts/mcp-server.ts. Local runs used `npm ci --ignore-scripts` with API keys unset. Remaining risk: dependency supply chain (mitigated by lockfile integrity + ignore-scripts), real-model runs send prompts to provider when keys configured.

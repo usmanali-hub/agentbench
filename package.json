@@ -29,15 +29,17 @@
     "test": "node --test tests/traces.test.ts tests/metrics.test.ts tests/drift.test.ts tests/cli.test.ts",
     "test:browser": "playwright test",
     "typecheck": "tsc --noEmit",
-    "test:shopper": "vitest run tests/shopper.test.ts tests/mcp.test.ts tests/storefront.test.ts",
+    "test:shopper": "vitest run tests/shopper.test.ts tests/mcp.test.ts tests/storefront.test.ts tests/eval.test.ts",
     "test:all": "npm test && npm run test:shopper",
     "lint": "eslint src tests examples browser",
     "shopper-demo": "node examples/shopper-demo.ts",
     "mcp": "node src/mcp-server.ts",
-    "storefront": "node browser/storefront.ts"
+    "storefront": "node browser/storefront.ts",
+    "eval": "node examples/eval-run.ts",
+    "eval:ci": "node examples/eval-run.ts --ci"
   },
   "type": "module",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "dependencies": {
     "@ai-sdk/anthropic": "^4.0.129",
     "@ai-sdk/openai": "^4.0.145",

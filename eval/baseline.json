@@ -1,0 +1,30 @@
+{
+  "tasks": 16,
+  "successes": 16,
+  "successRate": 1,
+  "successRateCI95": [
+    0.8063865817272802,
+    1
+  ],
+  "productSelectionRate": 1,
+  "productSelectionN": 9,
+  "toolCallAccuracy": 0.84,
+  "toolCalls": 25,
+  "argumentValidity": 1,
+  "cartVerificationAccuracy": 0.8,
+  "cartChecks": 15,
+  "recoverySuccessRate": 1,
+  "recoveryN": 2,
+  "unnecessaryToolCalls": 0,
+  "repeatedToolCalls": 0,
+  "p50LatencyMs": 5,
+  "p95LatencyMs": 38,
+  "avgCostPerTaskUsd": 0,
+  "costPerSuccessfulTaskUsd": 0,
+  "costNote": "mock model, cost 0 by construction; real-model cost not measured",
+  "failureBreakdown": {
+    "product_unavailable": 2,
+    "missing_size": 1,
+    "product_not_found": 1
+  }
+}

@@ -1,0 +1,194 @@
+{
+  "datasetVersion": "shopper-benchmark-v1",
+  "model": "scripted-mock (not a real model)",
+  "agentVersion": "shopperos-0.1.0",
+  "executedAt": "2026-12-27T19:49:21.849Z",
+  "metrics": {
+    "tasks": 16,
+    "successes": 16,
+    "successRate": 1,
+    "successRateCI95": [
+      0.8063865817272802,
+      1
+    ],
+    "productSelectionRate": 1,
+    "productSelectionN": 9,
+    "toolCallAccuracy": 0.84,
+    "toolCalls": 25,
+    "argumentValidity": 1,
+    "cartVerificationAccuracy": 0.8,
+    "cartChecks": 15,
+    "recoverySuccessRate": 1,
+    "recoveryN": 2,
+    "unnecessaryToolCalls": 0,
+    "repeatedToolCalls": 0,
+    "p50LatencyMs": 5,
+    "p95LatencyMs": 30,
+    "avgCostPerTaskUsd": 0,
+    "costPerSuccessfulTaskUsd": 0,
+    "costNote": "mock model, cost 0 by construction; real-model cost not measured",
+    "failureBreakdown": {
+      "product_unavailable": 2,
+      "missing_size": 1,
+      "product_not_found": 1
+    }
+  },
+  "comparison": {
+    "baselineTasks": 16,
+    "currentTasks": 16,
+    "successRateDelta": 0,
+    "baselineCI95": [
+      0.8063865817272802,
+      1
+    ],
+    "currentCI95": [
+      0.8063865817272802,
+      1
+    ],
+    "statisticallyMeaningful": false,
+    "note": "Sample too small / CIs overlap: no statistically meaningful improvement claimed.",
+    "p95LatencyDeltaMs": -8,
+    "avgCostDeltaUsd": 0,
+    "failureBreakdownBaseline": {
+      "product_unavailable": 2,
+      "missing_size": 1,
+      "product_not_found": 1
+    },
+    "failureBreakdownCurrent": {
+      "product_unavailable": 2,
+      "missing_size": 1,
+      "product_not_found": 1
+    }
+  },
+  "tasks": [
+    {
+      "taskId": "discover-1",
+      "category": "discovery",
+      "success": true,
+      "cart": {},
+      "failureCategory": null
+    },
+    {
+      "taskId": "filter-1",
+      "category": "filtering",
+      "success": true,
+      "cart": {},
+      "failureCategory": null
+    },
+    {
+      "taskId": "compare-1",
+      "category": "comparison",
+      "success": true,
+      "cart": {},
+      "failureCategory": null
+    },
+    {
+      "taskId": "select-1",
+      "category": "selection",
+      "success": true,
+      "cart": {
+        "shoe-run-1": 1
+      },
+      "failureCategory": null
+    },
+    {
+      "taskId": "cart-1",
+      "category": "cart",
+      "success": true,
+      "cart": {
+        "bag-1": 1
+      },
+      "failureCategory": null
+    },
+    {
+      "taskId": "cart-2",
+      "category": "cart",
+      "success": true,
+      "cart": {
+        "bottle-1": 2
+      },
+      "failureCategory": null
+    },
+    {
+      "taskId": "multi-1",
+      "category": "multi-step",
+      "success": true,
+      "cart": {
+        "bag-1": 1,
+        "bottle-1": 1
+      },
+      "failureCategory": null
+    },
+    {
+      "taskId": "multi-2",
+      "category": "multi-step",
+      "success": true,
+      "cart": {},
+      "failureCategory": null
+    },
+    {
+      "taskId": "unavailable-1",
+      "category": "unavailable",
+      "success": true,
+      "cart": {},
+      "failureCategory": null
+    },
+    {
+      "taskId": "recovery-1",
+      "category": "recovery",
+      "success": true,
+      "cart": {
+        "shoe-run-3": 1
+      },
+      "failureCategory": null
+    },
+    {
+      "taskId": "recovery-2",
+      "category": "recovery",
+      "success": true,
+      "cart": {
+        "shoe-run-1": 1
+      },
+      "failureCategory": null
+    },
+    {
+      "taskId": "invalid-1",
+      "category": "incorrect-product",
+      "success": true,
+      "cart": {},
+      "failureCategory": null
+    },
+    {
+      "taskId": "clarify-1",
+      "category": "clarification",
+      "success": true,
+      "cart": {},
+      "failureCategory": null
+    },
+    {
+      "taskId": "detail-1",
+      "category": "discovery",
+      "success": true,
+      "cart": {},
+      "failureCategory": null
+    },
+    {
+      "taskId": "filter-2",
+      "category": "filtering",
+      "success": true,
+      "cart": {
+        "bag-3": 1
+      },
+      "failureCategory": null
+    },
+    {
+      "taskId": "checkout-1",
+      "category": "cart",
+      "success": true,
+      "cart": {
+        "kb-1": 1
+      },
+      "failureCategory": null
+    }
+  ]
+}

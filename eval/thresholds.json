@@ -1,0 +1,1 @@
+{"hard":{"minCartVerificationAccuracy":0.8,"minSuccessRate":0.9},"warn":{"maxP95LatencyMs":5000}}
