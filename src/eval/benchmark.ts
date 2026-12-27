@@ -2,6 +2,7 @@ import { MockLanguageModelV4 } from "ai/test";
 import { runShopperAgent } from "../shopper/agent.ts";
 import { TOOL_DEFS, type ToolName } from "../shopper/tools.ts";
 import type { ShopperTrace } from "../shopper/trace.ts";
+import { modelFromEnv } from "../shopper/provider.ts";
 
 export interface BenchTask {
   id: string; category: string; request: string;
@@ -9,6 +10,8 @@ export interface BenchTask {
   expected: {
     cart: Record<string, number>; acceptableProductIds: string[];
     expectedTools: string[]; optimalSteps: number; outcome: string;
+    /** Expected argument values per expected tool position (subset match). */
+    expectedArgs?: Array<Record<string, unknown> | null>;
     expectFailureCategory?: string; recovery?: boolean;
   };
 }
@@ -56,9 +59,14 @@ export async function runBenchmark(tasks: BenchTask[], agentVersion = "shopperos
       (task.expected.outcome === "needs_clarification" && r.trace.status === "needs_clarification");
     const failureOk = !task.expected.expectFailureCategory ||
       r.trace.steps.some((s) => s.failureCategory === task.expected.expectFailureCategory);
-    const selected = [...new Set(r.trace.steps
-      .filter((s) => s.tool === "add_to_cart" && s.ok)
-      .map((s) => String((s.args as { productId?: string }).productId)))];
+    const selected = [...new Set(r.trace.steps.flatMap((s) => {
+      const ids: string[] = [];
+      if (s.tool === "add_to_cart") ids.push(String((s.args as { productId?: string }).productId));
+      const data = (s.result as { data?: { products?: Array<{ id: string }>; product?: { id: string } } })?.data;
+      if (data?.products) ids.push(...data.products.map((x) => x.id));
+      if (data?.product) ids.push(data.product.id);
+      return ids;
+    }))];
     const hadFailure = r.trace.steps.some((s) => !s.ok);
     results.push({
       taskId: task.id, category: task.category,
@@ -66,6 +74,46 @@ export async function runBenchmark(tasks: BenchTask[], agentVersion = "shopperos
       ...(cartOk && outcomeOk && failureOk ? {} : { failureCategory: r.trace.failure_category ?? "assertion_failed" }),
       trace: { ...r.trace, agent_version: agentVersion },
       cart, selectedProductIds: selected,
+      recoveryAttempted: Boolean(task.expected.recovery) && hadFailure,
+      recoverySucceeded: Boolean(task.expected.recovery) && hadFailure && cartOk && outcomeOk,
+    });
+  }
+  return results;
+}
+
+/**
+ * Real-model evaluation: same dataset/assertions, script ignored, model
+ * decides tools. Requires configured provider key; throws ProviderConfigError
+ * when absent. Never substitutes mock results.
+ */
+export async function runBenchmarkRealModel(tasks: BenchTask[], env: NodeJS.ProcessEnv = process.env): Promise<TaskResult[]> {
+  const { model, provider, modelId } = modelFromEnv(env);
+  const results: TaskResult[] = [];
+  for (const task of tasks) {
+    const r = await runShopperAgent({
+      model, request: task.request, taskId: task.id,
+      sessionId: `bench-real-${task.id}`, expectedOutcome: task.expected.outcome,
+      modelProvider: provider, modelId,
+    });
+    const cart: Record<string, number> = {};
+    for (const item of r.cart.items) cart[item.productId] = (cart[item.productId] ?? 0) + item.quantity;
+    const cartOk = JSON.stringify(Object.entries(cart).sort()) ===
+      JSON.stringify(Object.entries(task.expected.cart).sort());
+    const outcomeOk = r.trace.actual_outcome === task.expected.outcome ||
+      (task.expected.outcome === "needs_clarification" && r.trace.status === "needs_clarification");
+    const selected = [...new Set(r.trace.steps.flatMap((x) => {
+      const ids: string[] = [];
+      if (x.tool === "add_to_cart") ids.push(String((x.args as { productId?: string }).productId));
+      const data = (x.result as { data?: { products?: Array<{ id: string }>; product?: { id: string } } })?.data;
+      if (data?.products) ids.push(...data.products.map((y) => y.id));
+      if (data?.product) ids.push(data.product.id);
+      return ids;
+    }))];
+    const hadFailure = r.trace.steps.some((x) => !x.ok);
+    results.push({
+      taskId: task.id, category: task.category, success: cartOk && outcomeOk,
+      ...(cartOk && outcomeOk ? {} : { failureCategory: r.trace.failure_category ?? "assertion_failed" }),
+      trace: r.trace, cart, selectedProductIds: selected,
       recoveryAttempted: Boolean(task.expected.recovery) && hadFailure,
       recoverySucceeded: Boolean(task.expected.recovery) && hadFailure && cartOk && outcomeOk,
     });
@@ -83,15 +131,44 @@ export function wilson(successes: number, n: number, z = 1.96): [number, number]
 const pctile = (xs: number[], q: number) =>
   xs.length ? [...xs].sort((a, b) => a - b)[Math.min(xs.length - 1, Math.floor(q * xs.length))]! : 0;
 
+/**
+ * Metric definitions (names are literal):
+ * - toolExecutionSuccessRate: tool calls that executed ok / all calls.
+ *   This is NOT selection accuracy.
+ * - toolSelectionAccuracy: actual tool sequence positions matching
+ *   expectedTools / max(actual, expected) positions, per task summed.
+ * - toolArgumentAccuracy: positions with expectedArgs where every
+ *   expected key equals actual arg / positions with expectedArgs
+ *   (missing call counts wrong). argumentValidity = schema-valid share.
+ * - productSelectionRate: tasks with acceptableProductIds where the
+ *   final cart products are all acceptable and non-empty when a cart
+ *   was expected / ALL such tasks (failed/missing selection counts).
+ * Scripted-mock benchmark: deterministic tool-execution benchmark, not
+ * proof of autonomous LLM decision-making.
+ */
 export function computeMetrics(results: TaskResult[], tasks: BenchTask[]) {
   const byId = new Map(tasks.map((t) => [t.id, t]));
   const n = results.length, successes = results.filter((r) => r.success).length;
   let toolCalls = 0, toolOk = 0, argValid = 0, cartChecks = 0, cartVerified = 0;
   let unnecessary = 0, loops = 0;
+  let selectionPositions = 0, selectionCorrect = 0;
+  let argPositions = 0, argCorrect = 0;
   const failures: Record<string, number> = {};
   for (const r of results) {
     const task = byId.get(r.taskId)!;
     unnecessary += Math.max(0, r.trace.steps.length - task.expected.optimalSteps);
+    const expected = task.expected.expectedTools;
+    const positions = Math.max(r.trace.steps.length, expected.length);
+    selectionPositions += positions;
+    for (let i = 0; i < positions; i++)
+      if (r.trace.steps[i]?.tool === expected[i]) selectionCorrect++;
+    (task.expected.expectedArgs ?? []).forEach((exp, i) => {
+      if (!exp) return;
+      argPositions++;
+      const actual = r.trace.steps[i]?.args ?? {};
+      if (Object.entries(exp).every(([k, v]) => JSON.stringify(actual[k]) === JSON.stringify(v)))
+        argCorrect++;
+    });
     const seen = new Map<string, number>();
     for (const s of r.trace.steps) {
       toolCalls++;
@@ -109,18 +186,28 @@ export function computeMetrics(results: TaskResult[], tasks: BenchTask[]) {
     }
     if (!r.success && r.failureCategory) failures[r.failureCategory] = (failures[r.failureCategory] ?? 0) + 1;
   }
-  const selectionTasks = results.filter((r) => byId.get(r.taskId)!.expected.acceptableProductIds.length && r.selectedProductIds.length);
-  const selectionOk = selectionTasks.filter((r) =>
-    r.selectedProductIds.every((id) => byId.get(r.taskId)!.expected.acceptableProductIds.includes(id))).length;
+  const selectionTasks = results.filter((r) => byId.get(r.taskId)!.expected.acceptableProductIds.length);
+  const selectionOk = selectionTasks.filter((r) => {
+    const task = byId.get(r.taskId)!;
+    const cartIds = Object.keys(r.cart);
+    if (Object.keys(task.expected.cart).length && !cartIds.length) return false;
+    const judged = Object.keys(task.expected.cart).length ? cartIds : r.selectedProductIds;
+    return judged.length > 0 && judged.every((id) => task.expected.acceptableProductIds.includes(id));
+  }).length;
   const recovery = results.filter((r) => r.recoveryAttempted);
   const latencies = results.map((r) => r.trace.latency_ms);
   const totalCost = results.reduce((s, r) => s + r.trace.cost_usd, 0);
   return {
+    benchmarkKind: "deterministic scripted-mock tool-execution benchmark (not autonomous LLM decision-making)",
     tasks: n, successes, successRate: n ? successes / n : 0,
     successRateCI95: wilson(successes, n),
     productSelectionRate: selectionTasks.length ? selectionOk / selectionTasks.length : null,
     productSelectionN: selectionTasks.length,
-    toolCallAccuracy: toolCalls ? toolOk / toolCalls : null, toolCalls,
+    toolExecutionSuccessRate: toolCalls ? toolOk / toolCalls : null, toolCalls,
+    toolSelectionAccuracy: selectionPositions ? selectionCorrect / selectionPositions : null,
+    toolSelectionPositions: selectionPositions,
+    toolArgumentAccuracy: argPositions ? argCorrect / argPositions : null,
+    toolArgumentPositions: argPositions,
     argumentValidity: toolCalls ? argValid / toolCalls : null,
     cartVerificationAccuracy: cartChecks ? cartVerified / cartChecks : null, cartChecks,
     recoverySuccessRate: recovery.length ? recovery.filter((r) => r.recoverySucceeded).length / recovery.length : null,

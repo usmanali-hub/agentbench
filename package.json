@@ -33,7 +33,7 @@
     "test": "node --test tests/traces.test.ts tests/metrics.test.ts tests/drift.test.ts tests/cli.test.ts",
     "test:browser": "playwright test",
     "typecheck": "tsc --noEmit",
-    "test:shopper": "vitest run tests/shopper.test.ts tests/mcp.test.ts tests/storefront.test.ts tests/eval.test.ts tests/reliability.test.ts tests/web.test.ts",
+    "test:shopper": "vitest run tests/shopper.test.ts tests/mcp.test.ts tests/storefront.test.ts tests/eval.test.ts tests/reliability.test.ts tests/web.test.ts tests/corrections.test.ts",
     "test:all": "npm test && npm run test:shopper",
     "lint": "eslint src tests examples browser app",
     "shopper-demo": "node examples/shopper-demo.ts",
@@ -45,10 +45,11 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "demo:e2e": "node examples/demo-e2e.ts"
+    "demo:e2e": "node examples/demo-e2e.ts",
+    "eval:real": "node examples/eval-run.ts --real"
   },
   "type": "module",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "dependencies": {
     "@ai-sdk/anthropic": "^4.0.129",
     "@ai-sdk/openai": "^4.0.145",
@@ -57,6 +58,7 @@
     "next": "^16.5.3",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
-    "zod": "^4.6.7"
+    "zod": "^4.6.7",
+    "playwright": "^1.49.0"
   }
 }

@@ -102,7 +102,9 @@ export async function startStorefront(port = 0): Promise<Storefront> {
       const fail = failParam ?? c.fail_mode;
       const hdr: Record<string, string | string[]> = setCookies.length ? { "set-cookie": setCookies } : {};
       const productCard = (p: Product) =>
-        `<li data-testid="product" data-product-id="${p.id}">
+        `<li data-testid="product" data-product-id="${p.id}" data-name="${esc(p.name)}"
+           data-category="${esc(p.category)}" data-price="${p.priceUsd}" data-rating="${p.rating}"
+           data-stock="${p.stock}" data-sizes="${esc(p.sizes.join(","))}" data-colors="${esc(p.colors.join(","))}">
            <a href="/product/${p.id}">${esc(p.name)}</a>
            <span data-testid="price">$${p.priceUsd.toFixed(2)}</span>
            <span>rating ${p.rating}</span><span>stock ${p.stock}</span></li>`;
@@ -129,7 +131,10 @@ export async function startStorefront(port = 0): Promise<Storefront> {
           ? `<label>Size <select name="size">${p.sizes.map((s) => `<option>${esc(s)}</option>`).join("")}</select></label>`
           : "";
         return send(res, 200, page(req, p.name, `
-          <h1 data-testid="product-name" data-product-id="${p.id}">${esc(p.name)}</h1>
+          <h1 data-testid="product-name" data-product-id="${p.id}" data-name="${esc(p.name)}"
+            data-category="${esc(p.category)}" data-price="${p.priceUsd}" data-rating="${p.rating}"
+            data-stock="${unavailable ? 0 : p.stock}" data-sizes="${esc(p.sizes.join(","))}"
+            data-colors="${esc(p.colors.join(","))}">${esc(p.name)}</h1>
           <p data-testid="price">$${p.priceUsd.toFixed(2)}</p>
           <p>rating ${p.rating}</p>
           <p data-testid="stock">${unavailable ? "out of stock" : `in stock: ${p.stock}`}</p>
@@ -179,7 +184,8 @@ export async function startStorefront(port = 0): Promise<Storefront> {
         const lines = cartOf(anon);
         const rows = lines.map((l) => {
           const p = catalog.get(l.productId)!;
-          return `<li data-testid="cart-item" data-product-id="${l.productId}" data-quantity="${l.quantity}">
+          return `<li data-testid="cart-item" data-product-id="${l.productId}" data-quantity="${l.quantity}"
+            data-name="${esc(p.name)}" data-unit-price="${p.priceUsd}" data-size="${esc(l.size ?? "")}">
             ${esc(p.name)}${l.size ? ` size ${esc(l.size)}` : ""} x ${l.quantity}
             $${(p.priceUsd * l.quantity).toFixed(2)}
             <form action="/cart/set" method="post">

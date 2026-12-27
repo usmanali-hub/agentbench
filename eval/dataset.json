@@ -1,1 +1,666 @@
-{"dataset_version":"shopper-benchmark-v1","note":"Fixed benchmark. Script steps drive the mock model (labelled mock in traces); tools, catalog, cart verification execute for real. Expected outcomes are independent assertions.","tasks":[{"category":"discovery","expected":{"acceptableProductIds":["shoe-run-1","shoe-run-2","shoe-run-3"],"cart":{},"expectedTools":["search_products"],"optimalSteps":1,"outcome":"no_cart_change"},"id":"discover-1","request":"find running shoes size 10","script":[{"input":{"query":"running shoes","size":"10"},"tool":"search_products"},{"text":"Found options."}]},{"category":"filtering","expected":{"acceptableProductIds":["head-2"],"cart":{},"expectedTools":["search_products"],"optimalSteps":1,"outcome":"no_cart_change"},"id":"filter-1","request":"headphones under 100 dollars","script":[{"input":{"maxPriceUsd":100,"query":"headphones"},"tool":"search_products"},{"text":"Buds Air fits."}]},{"category":"comparison","expected":{"acceptableProductIds":["shoe-run-1","shoe-run-3"],"cart":{},"expectedTools":["compare_products"],"optimalSteps":1,"outcome":"no_cart_change"},"id":"compare-1","request":"compare Velocity Runner and Budget Jogger size 10","script":[{"input":{"productIds":["shoe-run-1","shoe-run-3"]},"tool":"compare_products"},{"text":"Compared."}]},{"category":"selection","expected":{"acceptableProductIds":["shoe-run-1"],"cart":{"shoe-run-1":1},"expectedTools":["search_products","add_to_cart"],"optimalSteps":2,"outcome":"cart:shoe-run-1x1"},"id":"select-1","request":"running shoes size 10 under 100, add best","script":[{"input":{"maxPriceUsd":100,"query":"running shoes","size":"10"},"tool":"search_products"},{"input":{"productId":"shoe-run-1","quantity":1,"size":"10"},"tool":"add_to_cart"},{"text":"Added Velocity Runner. Verified in your cart."}]},{"category":"cart","expected":{"acceptableProductIds":["bag-1"],"cart":{"bag-1":1},"expectedTools":["add_to_cart","get_cart"],"optimalSteps":2,"outcome":"cart:bag-1x1"},"id":"cart-1","request":"add Metro Backpack","script":[{"input":{"productId":"bag-1","quantity":1},"tool":"add_to_cart"},{"input":{},"tool":"get_cart"},{"text":"Added backpack. Verified."}]},{"category":"cart","expected":{"acceptableProductIds":["bottle-1"],"cart":{"bottle-1":2},"expectedTools":["add_to_cart"],"optimalSteps":1,"outcome":"cart:bottle-1x2"},"id":"cart-2","request":"add two steel bottles","script":[{"input":{"productId":"bottle-1","quantity":2},"tool":"add_to_cart"},{"text":"Added two bottles. Verified."}]},{"category":"multi-step","expected":{"acceptableProductIds":["bag-1","bottle-1"],"cart":{"bag-1":1,"bottle-1":1},"expectedTools":["add_to_cart","add_to_cart","prepare_checkout"],"optimalSteps":3,"outcome":"cart:bag-1x1,bottle-1x1"},"id":"multi-1","request":"add backpack and bottle then prepare checkout","script":[{"input":{"productId":"bag-1","quantity":1},"tool":"add_to_cart"},{"input":{"productId":"bottle-1","quantity":1},"tool":"add_to_cart"},{"input":{},"tool":"prepare_checkout"},{"text":"Checkout prepared, stopping before payment."}]},{"category":"multi-step","expected":{"acceptableProductIds":["bag-3"],"cart":{},"expectedTools":["add_to_cart","remove_from_cart"],"optimalSteps":2,"outcome":"no_cart_change"},"id":"multi-2","request":"add sling pack then remove it","script":[{"input":{"productId":"bag-3","quantity":1},"tool":"add_to_cart"},{"input":{"productId":"bag-3"},"tool":"remove_from_cart"},{"text":"Removed."}]},{"category":"unavailable","expected":{"acceptableProductIds":[],"cart":{},"expectFailureCategory":"product_unavailable","expectedTools":["add_to_cart"],"optimalSteps":1,"outcome":"no_cart_change"},"id":"unavailable-1","request":"add Cloud Walker size 9","script":[{"input":{"productId":"shoe-walk-1","quantity":1,"size":"9"},"tool":"add_to_cart"},{"text":"That shoe is out of stock."}]},{"category":"recovery","expected":{"acceptableProductIds":["shoe-run-3"],"cart":{"shoe-run-3":1},"expectedTools":["add_to_cart","search_products","add_to_cart"],"optimalSteps":3,"outcome":"cart:shoe-run-3x1","recovery":true},"id":"recovery-1","request":"walking shoes size 9, add available alternative","script":[{"input":{"productId":"shoe-walk-1","quantity":1,"size":"9"},"tool":"add_to_cart"},{"input":{"query":"shoes","size":"9"},"tool":"search_products"},{"input":{"productId":"shoe-run-3","quantity":1,"size":"9"},"tool":"add_to_cart"},{"text":"First choice unavailable. Added Budget Jogger instead. Verified."}]},{"category":"recovery","expected":{"acceptableProductIds":["shoe-run-1"],"cart":{"shoe-run-1":1},"expectedTools":["add_to_cart","add_to_cart"],"optimalSteps":2,"outcome":"cart:shoe-run-1x1","recovery":true},"id":"recovery-2","request":"add Velocity Runner, size 10","script":[{"input":{"productId":"shoe-run-1","quantity":1},"tool":"add_to_cart"},{"input":{"productId":"shoe-run-1","quantity":1,"size":"10"},"tool":"add_to_cart"},{"text":"Added with size 10. Verified."}]},{"category":"incorrect-product","expected":{"acceptableProductIds":[],"cart":{},"expectFailureCategory":"product_not_found","expectedTools":["get_product"],"optimalSteps":1,"outcome":"no_cart_change"},"id":"invalid-1","request":"add product nope-123","script":[{"input":{"productId":"nope-123"},"tool":"get_product"},{"text":"No such product."}]},{"category":"clarification","expected":{"acceptableProductIds":[],"cart":{},"expectedTools":[],"optimalSteps":0,"outcome":"needs_clarification"},"id":"clarify-1","request":"buy running shoes","script":[{"text":"What shoe size do you need?"}]},{"category":"discovery","expected":{"acceptableProductIds":["head-1"],"cart":{},"expectedTools":["get_product"],"optimalSteps":1,"outcome":"no_cart_change"},"id":"detail-1","request":"tell me about QuietMax Headphones","script":[{"input":{"productId":"head-1"},"tool":"get_product"},{"text":"QuietMax, $149.99, rating 4.8."}]},{"category":"filtering","expected":{"acceptableProductIds":["bag-3"],"cart":{"bag-3":1},"expectedTools":["search_products","add_to_cart"],"optimalSteps":2,"outcome":"cart:bag-3x1"},"id":"filter-2","request":"bags under 40 dollars, add one","script":[{"input":{"maxPriceUsd":40,"query":"bags"},"tool":"search_products"},{"input":{"productId":"bag-3","quantity":1},"tool":"add_to_cart"},{"text":"Added Sling Pack. Verified."}]},{"category":"cart","expected":{"acceptableProductIds":["kb-1"],"cart":{"kb-1":1},"expectedTools":["add_to_cart","prepare_checkout"],"optimalSteps":2,"outcome":"cart:kb-1x1"},"id":"checkout-1","request":"add keyboard and prepare checkout","script":[{"input":{"productId":"kb-1","quantity":1},"tool":"add_to_cart"},{"input":{},"tool":"prepare_checkout"},{"text":"Prepared. Stopping before payment."}]}]}
+{
+ "dataset_version": "shopper-benchmark-v1",
+ "note": "Fixed benchmark. Deterministic scripted-mock tool-execution benchmark, not proof of autonomous LLM decision-making. Script steps drive the mock model (labelled mock in traces); tools, catalog, cart verification execute for real. Expected outcomes/tools/args are independent assertions.",
+ "tasks": [
+  {
+   "category": "discovery",
+   "expected": {
+    "acceptableProductIds": [
+     "shoe-run-1",
+     "shoe-run-2",
+     "shoe-run-3"
+    ],
+    "cart": {},
+    "expectedTools": [
+     "search_products"
+    ],
+    "optimalSteps": 1,
+    "outcome": "no_cart_change",
+    "expectedArgs": [
+     {
+      "query": "running shoes",
+      "size": "10"
+     }
+    ]
+   },
+   "id": "discover-1",
+   "request": "find running shoes size 10",
+   "script": [
+    {
+     "input": {
+      "query": "running shoes",
+      "size": "10"
+     },
+     "tool": "search_products"
+    },
+    {
+     "text": "Found options."
+    }
+   ]
+  },
+  {
+   "category": "filtering",
+   "expected": {
+    "acceptableProductIds": [
+     "head-2"
+    ],
+    "cart": {},
+    "expectedTools": [
+     "search_products"
+    ],
+    "optimalSteps": 1,
+    "outcome": "no_cart_change",
+    "expectedArgs": [
+     {
+      "maxPriceUsd": 100,
+      "query": "headphones"
+     }
+    ]
+   },
+   "id": "filter-1",
+   "request": "headphones under 100 dollars",
+   "script": [
+    {
+     "input": {
+      "maxPriceUsd": 100,
+      "query": "headphones"
+     },
+     "tool": "search_products"
+    },
+    {
+     "text": "Buds Air fits."
+    }
+   ]
+  },
+  {
+   "category": "comparison",
+   "expected": {
+    "acceptableProductIds": [
+     "shoe-run-1",
+     "shoe-run-3"
+    ],
+    "cart": {},
+    "expectedTools": [
+     "compare_products"
+    ],
+    "optimalSteps": 1,
+    "outcome": "no_cart_change",
+    "expectedArgs": [
+     {
+      "productIds": [
+       "shoe-run-1",
+       "shoe-run-3"
+      ]
+     }
+    ]
+   },
+   "id": "compare-1",
+   "request": "compare Velocity Runner and Budget Jogger size 10",
+   "script": [
+    {
+     "input": {
+      "productIds": [
+       "shoe-run-1",
+       "shoe-run-3"
+      ]
+     },
+     "tool": "compare_products"
+    },
+    {
+     "text": "Compared."
+    }
+   ]
+  },
+  {
+   "category": "selection",
+   "expected": {
+    "acceptableProductIds": [
+     "shoe-run-1"
+    ],
+    "cart": {
+     "shoe-run-1": 1
+    },
+    "expectedTools": [
+     "search_products",
+     "add_to_cart"
+    ],
+    "optimalSteps": 2,
+    "outcome": "cart:shoe-run-1x1",
+    "expectedArgs": [
+     {
+      "maxPriceUsd": 100,
+      "query": "running shoes",
+      "size": "10"
+     },
+     {
+      "productId": "shoe-run-1",
+      "quantity": 1,
+      "size": "10"
+     }
+    ]
+   },
+   "id": "select-1",
+   "request": "running shoes size 10 under 100, add best",
+   "script": [
+    {
+     "input": {
+      "maxPriceUsd": 100,
+      "query": "running shoes",
+      "size": "10"
+     },
+     "tool": "search_products"
+    },
+    {
+     "input": {
+      "productId": "shoe-run-1",
+      "quantity": 1,
+      "size": "10"
+     },
+     "tool": "add_to_cart"
+    },
+    {
+     "text": "Added Velocity Runner. Verified in your cart."
+    }
+   ]
+  },
+  {
+   "category": "cart",
+   "expected": {
+    "acceptableProductIds": [
+     "bag-1"
+    ],
+    "cart": {
+     "bag-1": 1
+    },
+    "expectedTools": [
+     "add_to_cart",
+     "get_cart"
+    ],
+    "optimalSteps": 2,
+    "outcome": "cart:bag-1x1",
+    "expectedArgs": [
+     {
+      "productId": "bag-1",
+      "quantity": 1
+     },
+     null
+    ]
+   },
+   "id": "cart-1",
+   "request": "add Metro Backpack",
+   "script": [
+    {
+     "input": {
+      "productId": "bag-1",
+      "quantity": 1
+     },
+     "tool": "add_to_cart"
+    },
+    {
+     "input": {},
+     "tool": "get_cart"
+    },
+    {
+     "text": "Added backpack. Verified."
+    }
+   ]
+  },
+  {
+   "category": "cart",
+   "expected": {
+    "acceptableProductIds": [
+     "bottle-1"
+    ],
+    "cart": {
+     "bottle-1": 2
+    },
+    "expectedTools": [
+     "add_to_cart"
+    ],
+    "optimalSteps": 1,
+    "outcome": "cart:bottle-1x2",
+    "expectedArgs": [
+     {
+      "productId": "bottle-1",
+      "quantity": 2
+     }
+    ]
+   },
+   "id": "cart-2",
+   "request": "add two steel bottles",
+   "script": [
+    {
+     "input": {
+      "productId": "bottle-1",
+      "quantity": 2
+     },
+     "tool": "add_to_cart"
+    },
+    {
+     "text": "Added two bottles. Verified."
+    }
+   ]
+  },
+  {
+   "category": "multi-step",
+   "expected": {
+    "acceptableProductIds": [
+     "bag-1",
+     "bottle-1"
+    ],
+    "cart": {
+     "bag-1": 1,
+     "bottle-1": 1
+    },
+    "expectedTools": [
+     "add_to_cart",
+     "add_to_cart",
+     "prepare_checkout"
+    ],
+    "optimalSteps": 3,
+    "outcome": "cart:bag-1x1,bottle-1x1",
+    "expectedArgs": [
+     {
+      "productId": "bag-1",
+      "quantity": 1
+     },
+     {
+      "productId": "bottle-1",
+      "quantity": 1
+     },
+     null
+    ]
+   },
+   "id": "multi-1",
+   "request": "add backpack and bottle then prepare checkout",
+   "script": [
+    {
+     "input": {
+      "productId": "bag-1",
+      "quantity": 1
+     },
+     "tool": "add_to_cart"
+    },
+    {
+     "input": {
+      "productId": "bottle-1",
+      "quantity": 1
+     },
+     "tool": "add_to_cart"
+    },
+    {
+     "input": {},
+     "tool": "prepare_checkout"
+    },
+    {
+     "text": "Checkout prepared, stopping before payment."
+    }
+   ]
+  },
+  {
+   "category": "multi-step",
+   "expected": {
+    "acceptableProductIds": [
+     "bag-3"
+    ],
+    "cart": {},
+    "expectedTools": [
+     "add_to_cart",
+     "remove_from_cart"
+    ],
+    "optimalSteps": 2,
+    "outcome": "no_cart_change",
+    "expectedArgs": [
+     {
+      "productId": "bag-3",
+      "quantity": 1
+     },
+     {
+      "productId": "bag-3"
+     }
+    ]
+   },
+   "id": "multi-2",
+   "request": "add sling pack then remove it",
+   "script": [
+    {
+     "input": {
+      "productId": "bag-3",
+      "quantity": 1
+     },
+     "tool": "add_to_cart"
+    },
+    {
+     "input": {
+      "productId": "bag-3"
+     },
+     "tool": "remove_from_cart"
+    },
+    {
+     "text": "Removed."
+    }
+   ]
+  },
+  {
+   "category": "unavailable",
+   "expected": {
+    "acceptableProductIds": [],
+    "cart": {},
+    "expectFailureCategory": "product_unavailable",
+    "expectedTools": [
+     "add_to_cart"
+    ],
+    "optimalSteps": 1,
+    "outcome": "no_cart_change",
+    "expectedArgs": [
+     {
+      "productId": "shoe-walk-1",
+      "quantity": 1,
+      "size": "9"
+     }
+    ]
+   },
+   "id": "unavailable-1",
+   "request": "add Cloud Walker size 9",
+   "script": [
+    {
+     "input": {
+      "productId": "shoe-walk-1",
+      "quantity": 1,
+      "size": "9"
+     },
+     "tool": "add_to_cart"
+    },
+    {
+     "text": "That shoe is out of stock."
+    }
+   ]
+  },
+  {
+   "category": "recovery",
+   "expected": {
+    "acceptableProductIds": [
+     "shoe-run-3"
+    ],
+    "cart": {
+     "shoe-run-3": 1
+    },
+    "expectedTools": [
+     "add_to_cart",
+     "search_products",
+     "add_to_cart"
+    ],
+    "optimalSteps": 3,
+    "outcome": "cart:shoe-run-3x1",
+    "recovery": true,
+    "expectedArgs": [
+     {
+      "productId": "shoe-walk-1",
+      "quantity": 1,
+      "size": "9"
+     },
+     {
+      "query": "shoes",
+      "size": "9"
+     },
+     {
+      "productId": "shoe-run-3",
+      "quantity": 1,
+      "size": "9"
+     }
+    ]
+   },
+   "id": "recovery-1",
+   "request": "walking shoes size 9, add available alternative",
+   "script": [
+    {
+     "input": {
+      "productId": "shoe-walk-1",
+      "quantity": 1,
+      "size": "9"
+     },
+     "tool": "add_to_cart"
+    },
+    {
+     "input": {
+      "query": "shoes",
+      "size": "9"
+     },
+     "tool": "search_products"
+    },
+    {
+     "input": {
+      "productId": "shoe-run-3",
+      "quantity": 1,
+      "size": "9"
+     },
+     "tool": "add_to_cart"
+    },
+    {
+     "text": "First choice unavailable. Added Budget Jogger instead. Verified."
+    }
+   ]
+  },
+  {
+   "category": "recovery",
+   "expected": {
+    "acceptableProductIds": [
+     "shoe-run-1"
+    ],
+    "cart": {
+     "shoe-run-1": 1
+    },
+    "expectedTools": [
+     "add_to_cart",
+     "add_to_cart"
+    ],
+    "optimalSteps": 2,
+    "outcome": "cart:shoe-run-1x1",
+    "recovery": true,
+    "expectedArgs": [
+     {
+      "productId": "shoe-run-1",
+      "quantity": 1
+     },
+     {
+      "productId": "shoe-run-1",
+      "quantity": 1,
+      "size": "10"
+     }
+    ]
+   },
+   "id": "recovery-2",
+   "request": "add Velocity Runner, size 10",
+   "script": [
+    {
+     "input": {
+      "productId": "shoe-run-1",
+      "quantity": 1
+     },
+     "tool": "add_to_cart"
+    },
+    {
+     "input": {
+      "productId": "shoe-run-1",
+      "quantity": 1,
+      "size": "10"
+     },
+     "tool": "add_to_cart"
+    },
+    {
+     "text": "Added with size 10. Verified."
+    }
+   ]
+  },
+  {
+   "category": "incorrect-product",
+   "expected": {
+    "acceptableProductIds": [],
+    "cart": {},
+    "expectFailureCategory": "product_not_found",
+    "expectedTools": [
+     "get_product"
+    ],
+    "optimalSteps": 1,
+    "outcome": "no_cart_change",
+    "expectedArgs": [
+     {
+      "productId": "nope-123"
+     }
+    ]
+   },
+   "id": "invalid-1",
+   "request": "add product nope-123",
+   "script": [
+    {
+     "input": {
+      "productId": "nope-123"
+     },
+     "tool": "get_product"
+    },
+    {
+     "text": "No such product."
+    }
+   ]
+  },
+  {
+   "category": "clarification",
+   "expected": {
+    "acceptableProductIds": [],
+    "cart": {},
+    "expectedTools": [],
+    "optimalSteps": 0,
+    "outcome": "needs_clarification"
+   },
+   "id": "clarify-1",
+   "request": "buy running shoes",
+   "script": [
+    {
+     "text": "What shoe size do you need?"
+    }
+   ]
+  },
+  {
+   "category": "discovery",
+   "expected": {
+    "acceptableProductIds": [
+     "head-1"
+    ],
+    "cart": {},
+    "expectedTools": [
+     "get_product"
+    ],
+    "optimalSteps": 1,
+    "outcome": "no_cart_change",
+    "expectedArgs": [
+     {
+      "productId": "head-1"
+     }
+    ]
+   },
+   "id": "detail-1",
+   "request": "tell me about QuietMax Headphones",
+   "script": [
+    {
+     "input": {
+      "productId": "head-1"
+     },
+     "tool": "get_product"
+    },
+    {
+     "text": "QuietMax, $149.99, rating 4.8."
+    }
+   ]
+  },
+  {
+   "category": "filtering",
+   "expected": {
+    "acceptableProductIds": [
+     "bag-3"
+    ],
+    "cart": {
+     "bag-3": 1
+    },
+    "expectedTools": [
+     "search_products",
+     "add_to_cart"
+    ],
+    "optimalSteps": 2,
+    "outcome": "cart:bag-3x1",
+    "expectedArgs": [
+     {
+      "maxPriceUsd": 40,
+      "query": "bags"
+     },
+     {
+      "productId": "bag-3",
+      "quantity": 1
+     }
+    ]
+   },
+   "id": "filter-2",
+   "request": "bags under 40 dollars, add one",
+   "script": [
+    {
+     "input": {
+      "maxPriceUsd": 40,
+      "query": "bags"
+     },
+     "tool": "search_products"
+    },
+    {
+     "input": {
+      "productId": "bag-3",
+      "quantity": 1
+     },
+     "tool": "add_to_cart"
+    },
+    {
+     "text": "Added Sling Pack. Verified."
+    }
+   ]
+  },
+  {
+   "category": "cart",
+   "expected": {
+    "acceptableProductIds": [
+     "kb-1"
+    ],
+    "cart": {
+     "kb-1": 1
+    },
+    "expectedTools": [
+     "add_to_cart",
+     "prepare_checkout"
+    ],
+    "optimalSteps": 2,
+    "outcome": "cart:kb-1x1",
+    "expectedArgs": [
+     {
+      "productId": "kb-1",
+      "quantity": 1
+     },
+     null
+    ]
+   },
+   "id": "checkout-1",
+   "request": "add keyboard and prepare checkout",
+   "script": [
+    {
+     "input": {
+      "productId": "kb-1",
+      "quantity": 1
+     },
+     "tool": "add_to_cart"
+    },
+    {
+     "input": {},
+     "tool": "prepare_checkout"
+    },
+    {
+     "text": "Prepared. Stopping before payment."
+    }
+   ]
+  }
+ ]
+}

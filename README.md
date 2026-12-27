@@ -281,7 +281,7 @@ claim. Evaluation depth is Phase 4.
 
 ## ShopperOS Phase 4: evaluation
 
-Fixed benchmark `eval/dataset.json` (shopper-benchmark-v1, 16 tasks: discovery, filtering, comparison, selection, cart, multi-step, recovery, unavailable, clarification). `npm run eval` executes actual ShopperOS runs (scripted mock model, labelled mock in traces; tools/catalog/cart verification real), writes traces to `eval/results/traces.jsonl` and report to `eval/results/report.md`. Metrics: task success with Wilson 95% CI, product selection, tool accuracy, argument validity, cart verification, recovery, unnecessary/repeated calls, p50/p95 latency, cost (mock = $0, real-model cost not measured). `eval/baseline.json` + comparison with CI-overlap honesty: no significance claimed on small samples. `npm run eval:ci` enforces `eval/thresholds.json` hard thresholds, latency as warning.
+Fixed benchmark `eval/dataset.json` (shopper-benchmark-v1, 16 tasks: discovery, filtering, comparison, selection, cart, multi-step, recovery, unavailable, clarification). `npm run eval` executes actual ShopperOS runs (scripted mock model, labelled mock in traces; tools/catalog/cart verification real), writes traces to `eval/results/traces.jsonl` and report to `eval/results/report.md`. Metrics: task success with Wilson 95% CI, product selection, tool execution success, tool selection accuracy, tool argument accuracy, argument validity, cart verification, recovery, unnecessary/repeated calls, p50/p95 latency, cost (mock = $0, real-model cost not measured). `eval/baseline.json` + comparison with CI-overlap honesty: no significance claimed on small samples. `npm run eval:ci` enforces `eval/thresholds.json` hard thresholds, latency as warning.
 
 Security note (2026-12-28): fresh-clone execution-risk check reviewed. Root package has no lifecycle scripts; only lockfile install script is optional darwin-only fsevents. No child_process in src/browser/examples/tests. Env keys read only in provider.ts/mcp-server.ts. Local runs used `npm ci --ignore-scripts` with API keys unset. Remaining risk: dependency supply chain (mitigated by lockfile integrity + ignore-scripts), real-model runs send prompts to provider when keys configured.
 
@@ -327,3 +327,65 @@ does not exercise, proven by the reliability tests above, not by
 benchmark delta. Limits: fixture catalog/storefront, in-memory
 idempotency store (per process), scripted mock model, real-model
 latency/cost not measured.
+
+## Final engineering corrections (v0.7.0)
+
+**Execution backends.** Agent and MCP tools run behind one
+`ShopperBackend` interface (`src/shopper/backend.ts`):
+`SHOPPER_BACKEND=service` (default) is the deterministic in-memory
+service for unit tests/fast eval; `SHOPPER_BACKEND=browser` executes
+the same tool calls as real Playwright actions against the fixture
+storefront (`browser/browser-backend.ts`, isolated browser context per
+session, cart verified from cart-page DOM, browser observations and
+recovery steps recorded in trace steps). Integration proof:
+`browser/tests/agent-browser.spec.ts` (agent + MCP tool calls reach
+Playwright; trace `execution_backend: "browser"`).
+
+```bash
+SHOPPER_BACKEND=browser npm run build && SHOPPER_BACKEND=browser npm start
+SHOPPER_BACKEND=browser npm run mcp
+npx playwright install chromium && npm run test:browser
+```
+
+**Claim guard.** Model success text is allowed only when the final
+re-read cart contains the exact product and quantity (or checkout was
+prepared with a non-empty final cart). No-tool claims, add-then-remove,
+wrong quantity, and failed operations are corrected and flagged
+`hallucinated_success` (`verifyFinalClaim`, 6 regression tests).
+
+**Evaluation names are literal.** Tool execution success (calls that
+ran ok) is distinct from tool selection accuracy (actual sequence vs
+`expectedTools`), tool argument accuracy (vs `expectedArgs`), and
+product selection (all tasks with acceptable IDs in the denominator,
+failed/missing selections counted). The scripted-mock benchmark is a
+deterministic tool-execution benchmark, not proof of autonomous LLM
+decision-making. `npm run eval:real` runs the same dataset with a
+configured real provider (script ignored, separate `*-real` result
+files) and errors clearly when no key is set; it never substitutes
+mock results.
+
+**Conversation + provider.** The UI sends bounded history (last 12
+messages) to the real agent; follow-ups keep product references.
+Provider is inferred from the configured key when `SHOPPER_PROVIDER`
+is unset (OpenAI-only selects OpenAI); explicit provider with a
+missing key, both keys without a choice, and unknown providers are
+clear configuration errors, never silent mock fallback.
+
+**Session security (local/demo).** Cart sessions are server-issued
+signed HttpOnly cookies; client-supplied session IDs are never
+trusted, so guessing an ID cannot reach another cart. Per-session
+rate limit (30/min) and model budget (60/day) are env-tunable
+(`SHOPPER_RATE_LIMIT_PER_MIN`, `SHOPPER_MODEL_REQUESTS_PER_DAY`,
+`SESSION_SECRET`). This is demo-grade ownership, not production
+authentication: a public deployment still needs real auth, a shared
+rate limiter, and persistent carts. API keys stay server-side.
+
+**Trace cost.** Traces record provider-reported input/output tokens,
+execution backend, and `cost_kind`: `estimated` only for models with
+a list price in `provider.ts`, `unavailable` otherwise, `mock_zero`
+for mock. No fabricated cost or latency.
+
+Limits unchanged: fixture catalog/storefront (not live merchants), no
+real purchasing, in-memory carts, real-model benchmark not measured
+until `eval:real` is run with a key, GitHub Pages demo is static and
+does not imply a live backend.

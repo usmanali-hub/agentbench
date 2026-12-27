@@ -30,7 +30,7 @@ test("happy path: search, detail, add verified by product ID+qty, checkout stops
   expect(detail).toMatchObject({ name: "Velocity Runner", priceUsd: 89.99, available: true });
   const added = await s.addToCart("shoe-run-1", { quantity: 2, size: "10" });
   expect(added.verified).toBe(true);
-  expect(added.cart).toEqual([{ productId: "shoe-run-1", quantity: 2 }]);
+  expect(added.cart).toEqual([expect.objectContaining({ productId: "shoe-run-1", quantity: 2 })]);
   expect((await s.prepareCheckout()).status).toBe("approval_required");
   const trace = s.trace("cart:shoe-run-1x2", "cart:shoe-run-1x2");
   expect(parseRun(JSON.parse(JSON.stringify(trace))).actualOutcome).toBe("cart:shoe-run-1x2");
@@ -39,7 +39,7 @@ test("happy path: search, detail, add verified by product ID+qty, checkout stops
 test("popup blocks, dismissed, then add verified", async ({ page }) => {
   const s = shopper(page, "popup");
   const added = await s.addToCart("bag-1");
-  expect(added.cart).toEqual([{ productId: "bag-1", quantity: 1 }]);
+  expect(added.cart).toEqual([expect.objectContaining({ productId: "bag-1", quantity: 1 })]);
   expect(s.log.some((l) => l.category === "popup_blocked")).toBe(true);
 });
 
@@ -52,7 +52,7 @@ test("product unavailable: reported, cart verified unchanged, no success claim",
 test("wrong quantity detected and corrected, then re-verified", async ({ page }) => {
   const s = shopper(page, "wrong-qty");
   const added = await s.addToCart("bag-1", { quantity: 1 });
-  expect(added.cart).toEqual([{ productId: "bag-1", quantity: 1 }]);
+  expect(added.cart).toEqual([expect.objectContaining({ productId: "bag-1", quantity: 1 })]);
   expect(s.log.some((l) => l.category === "wrong_quantity")).toBe(true);
   expect(added.retries).toBeGreaterThan(0);
 });
@@ -61,7 +61,7 @@ test("session expires mid-add: re-login, re-read, retry, verified", async ({ pag
   const s = shopper(page, "session-expired");
   await s.login();
   const added = await s.addToCart("bag-1");
-  expect(added.cart).toEqual([{ productId: "bag-1", quantity: 1 }]);
+  expect(added.cart).toEqual([expect.objectContaining({ productId: "bag-1", quantity: 1 })]);
   expect(s.log.some((l) => l.category === "session_expired")).toBe(true);
   expect(await s.isSignedIn()).toBe(true);
 });
@@ -69,20 +69,20 @@ test("session expires mid-add: re-login, re-read, retry, verified", async ({ pag
 test("unexpected navigation detected, cart re-read before retry, verified", async ({ page }) => {
   const s = shopper(page, "unexpected-nav");
   const added = await s.addToCart("bag-1");
-  expect(added.cart).toEqual([{ productId: "bag-1", quantity: 1 }]);
+  expect(added.cart).toEqual([expect.objectContaining({ productId: "bag-1", quantity: 1 })]);
   expect(s.log.some((l) => l.category === "unexpected_navigation")).toBe(true);
 });
 
 test("delayed response: polling verifies success, no double add", async ({ page }) => {
   const s = shopper(page, "delayed");
   const added = await s.addToCart("bag-1");
-  expect(added.cart).toEqual([{ productId: "bag-1", quantity: 1 }]);
+  expect(added.cart).toEqual([expect.objectContaining({ productId: "bag-1", quantity: 1 })]);
 });
 
 test("cart timeout: detected, recovery polls state, item added exactly once", async ({ page }) => {
   const s = shopper(page, "cart-timeout", 900);
   const added = await s.addToCart("bag-1");
-  expect(added.cart).toEqual([{ productId: "bag-1", quantity: 1 }]);
+  expect(added.cart).toEqual([expect.objectContaining({ productId: "bag-1", quantity: 1 })]);
   expect(s.log.some((l) => l.category === "cart_timeout")).toBe(true);
 });
 
@@ -96,7 +96,7 @@ test("session + cart persist via storageState in a new context", async ({ page, 
   const s2 = shopper(page2);
   await page2.goto(store.url + "/");
   expect(await s2.isSignedIn()).toBe(true);
-  expect(await s2.getCart()).toEqual([{ productId: "bag-1", quantity: 1 }]);
+  expect(await s2.getCart()).toEqual([expect.objectContaining({ productId: "bag-1", quantity: 1 })]);
   await ctx2.close();
 });
 

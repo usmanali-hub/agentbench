@@ -38,7 +38,12 @@ export default function Page() {
   async function send(message: string) {
     if (!message.trim()) return;
     setHistory((h) => [...h, { role: "you", text: message }]);
-    const data = await post("/api/chat", { message, sessionId, lastProductIds: lastIds.current });
+    const data = await post("/api/chat", {
+      message, lastProductIds: lastIds.current,
+      history: history.slice(-12).map((h) => ({
+        role: h.role === "you" ? "user" : "assistant", content: h.text,
+      })),
+    });
     if (data.products?.length) lastIds.current = data.products.map((p: Product) => p.id);
     setResult(data);
     setHistory((h) => [...h, { role: "agent", text: data.text ?? data.message ?? "No response" }]);
@@ -208,7 +213,10 @@ export default function Page() {
             <div className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-4">
               {[
                 ["Task success", `${pct(m.successRate)} (${String(m.successes)}/${String(m.tasks)})`],
-                ["Tool-call accuracy", pct(m.toolCallAccuracy)],
+                ["Tool execution success", pct(m.toolExecutionSuccessRate)],
+                ["Tool selection accuracy", pct(m.toolSelectionAccuracy)],
+                ["Tool argument accuracy", pct(m.toolArgumentAccuracy)],
+                ["Product selection", pct(m.productSelectionRate)],
                 ["Cart verification", pct(m.cartVerificationAccuracy)],
                 ["Recovery success", `${pct(m.recoverySuccessRate)} (n=${String(m.recoveryN)})`],
                 ["p50 latency", `${String(m.p50LatencyMs)} ms`],

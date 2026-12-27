@@ -32,6 +32,7 @@ function toCart(items: CartItem[]): Cart {
  * and verifying product ID + quantity. The caller's claim is never evidence.
  */
 export class ShopperService {
+  readonly backendName = "service" as const;
   catalog: Catalog; carts: CartRepository;
   #idempotency = new Map<string, { fingerprint: string; productId: string; size?: string; quantity: number }>();
   constructor(catalog = new Catalog(), carts: CartRepository = new InMemoryCartRepository()) {

@@ -1,0 +1,223 @@
+import { describe, expect, it } from "vitest";
+import { MockLanguageModelV4 } from "ai/test";
+import { runShopperAgent, boundHistory, verifyFinalClaim } from "../src/shopper/agent.ts";
+import { resolveProvider, estimateCostUsd, ProviderConfigError } from "../src/shopper/provider.ts";
+import { computeMetrics, type BenchTask, type TaskResult } from "../src/eval/benchmark.ts";
+import {
+  issueSessionCookie, sessionFromCookie, checkRateLimit, checkModelBudget,
+  resetRateLimitsForTests,
+} from "../src/web/session.ts";
+import type { Cart } from "../src/shopper/schemas.ts";
+
+const usage = {
+  inputTokens: { total: 10, noCache: 10, cacheRead: 0, cacheWrite: 0 },
+  outputTokens: { total: 5, text: 5, reasoning: 0 },
+};
+function mockModel(steps: Array<{ tool?: string; input?: object; text?: string }>,
+  capture?: (prompt: unknown) => void) {
+  let i = 0;
+  return new MockLanguageModelV4({
+    doGenerate: async (opts: { prompt: unknown }) => {
+      capture?.(opts.prompt);
+      const s = steps[Math.min(i++, steps.length - 1)]!;
+      return {
+        content: s.tool
+          ? [{ type: "tool-call" as const, toolCallId: `c${i}`, toolName: s.tool, input: JSON.stringify(s.input ?? {}) }]
+          : [{ type: "text" as const, text: s.text ?? "done" }],
+        finishReason: { unified: s.tool ? "tool-calls" as const : "stop" as const, raw: undefined },
+        usage, warnings: [],
+      };
+    },
+  });
+}
+const emptyCart: Cart = { items: [], subtotalUsd: 0, itemCount: 0 };
+const cartWith = (productId: string, quantity: number): Cart => ({
+  items: [{ productId, name: productId, quantity, unitPriceUsd: 10 }],
+  subtotalUsd: 10 * quantity, itemCount: quantity,
+});
+
+describe("provider configuration", () => {
+  it("OpenAI-only env infers openai, Anthropic-only infers anthropic", () => {
+    expect(resolveProvider({ OPENAI_API_KEY: "x" }).provider).toBe("openai");
+    expect(resolveProvider({ ANTHROPIC_API_KEY: "x" }).provider).toBe("anthropic");
+  });
+  it("explicit provider respected, missing key errors clearly", () => {
+    expect(resolveProvider({ SHOPPER_PROVIDER: "openai", OPENAI_API_KEY: "x", ANTHROPIC_API_KEY: "y" }).provider).toBe("openai");
+    expect(() => resolveProvider({ SHOPPER_PROVIDER: "openai", ANTHROPIC_API_KEY: "y" }))
+      .toThrow(ProviderConfigError);
+    expect(() => resolveProvider({})).toThrow(/No ANTHROPIC_API_KEY/);
+    expect(() => resolveProvider({ OPENAI_API_KEY: "x", ANTHROPIC_API_KEY: "y" }))
+      .toThrow(/SHOPPER_PROVIDER/);
+    expect(() => resolveProvider({ SHOPPER_PROVIDER: "bogus", OPENAI_API_KEY: "x" }))
+      .toThrow(/Unknown SHOPPER_PROVIDER/);
+  });
+  it("cost: estimated only with pricing+tokens, else unavailable/mock", () => {
+    expect(estimateCostUsd("openai", "gpt-4o-mini", 1_000_000, 1_000_000))
+      .toEqual({ costUsd: 0.75, costKind: "estimated" });
+    expect(estimateCostUsd("openai", "unknown-model", 10, 10).costKind).toBe("unavailable");
+    expect(estimateCostUsd("mock", "scripted", 10, 10).costKind).toBe("mock_zero");
+  });
+});
+
+describe("final-state claim guard (6 regression cases)", () => {
+  it("1. claim without add_to_cart call rejected", async () => {
+    const r = await runShopperAgent({
+      model: mockModel([{ text: "I've added that to your cart." }]),
+      request: "add the backpack",
+    });
+    expect(r.verifiedAdd).toBe(false);
+    expect(r.text).toMatch(/could not verify/);
+    expect(r.trace.failure_category).toBe("hallucinated_success");
+  });
+  it("2. add then remove: claim rejected against final cart", async () => {
+    const r = await runShopperAgent({
+      model: mockModel([
+        { tool: "add_to_cart", input: { productId: "bag-1", quantity: 1 } },
+        { tool: "remove_from_cart", input: { productId: "bag-1" } },
+        { text: "Added the backpack to your cart." },
+      ]),
+      request: "add backpack",
+    });
+    expect(r.cart.items).toHaveLength(0);
+    expect(r.verifiedAdd).toBe(false);
+    expect(r.trace.failure_category).toBe("hallucinated_success");
+  });
+  it("3. wrong quantity in final cart rejected", () => {
+    const v = verifyFinalClaim({
+      text: "Added two bottles to your cart.", cart: cartWith("bottle-1", 1),
+      steps: [{ tool: "add_to_cart", args: { productId: "bottle-1", quantity: 2 }, ok: true }],
+    });
+    expect(v.allowed).toBe(false);
+  });
+  it("4. correct item and quantity allowed", async () => {
+    const r = await runShopperAgent({
+      model: mockModel([
+        { tool: "add_to_cart", input: { productId: "bottle-1", quantity: 2 } },
+        { text: "Added two bottles. Verified in your cart." },
+      ]),
+      request: "add two steel bottles",
+    });
+    expect(r.verifiedAdd).toBe(true);
+    expect(r.text).toMatch(/Added two bottles/);
+    expect(r.trace.execution_backend).toBe("service");
+    expect(r.trace.cost_kind).toBe("unavailable");
+    expect(r.trace.input_tokens).toBe(20); // 2 model steps x 10
+  });
+  it("5. failed operation reported as success corrected", async () => {
+    const r = await runShopperAgent({
+      model: mockModel([
+        { tool: "add_to_cart", input: { productId: "shoe-walk-1", quantity: 1, size: "9" } },
+        { text: "Added Cloud Walker to your cart." },
+      ]),
+      request: "add Cloud Walker size 9",
+    });
+    expect(r.verifiedAdd).toBe(false);
+    expect(r.trace.failure_category).toBe("hallucinated_success");
+  });
+  it("6. checkout prepared + verified final cart allowed; unprepared rejected", async () => {
+    const r = await runShopperAgent({
+      model: mockModel([
+        { tool: "add_to_cart", input: { productId: "kb-1", quantity: 1 } },
+        { tool: "prepare_checkout", input: {} },
+        { text: "Checkout prepared, stopping before payment." },
+      ]),
+      request: "add keyboard and prepare checkout",
+    });
+    expect(r.text).toMatch(/Checkout prepared/);
+    expect(r.trace.failure_category).toBeUndefined();
+    const v = verifyFinalClaim({
+      text: "Checkout prepared.", cart: cartWith("kb-1", 1), steps: [],
+    });
+    expect(v.allowed).toBe(false);
+    expect(emptyCart.items).toHaveLength(0);
+  });
+});
+
+describe("conversation history", () => {
+  it("bounded to last 12, 2000 chars, valid roles only", () => {
+    const h = boundHistory([
+      ...Array.from({ length: 20 }, (_, i) => ({ role: "user" as const, content: `m${i}` })),
+      { role: "assistant", content: "x".repeat(3000) },
+    ]);
+    expect(h).toHaveLength(12);
+    expect(h[h.length - 1]!.content).toHaveLength(2000);
+  });
+  it("history reaches the model prompt on follow-up", async () => {
+    let promptJson = "";
+    const r = await runShopperAgent({
+      model: mockModel([{ text: "The second one is Trail Beast GTX." }],
+        (p) => { promptJson = JSON.stringify(p); }),
+      request: "add the second one",
+      history: [
+        { role: "user", content: "running shoes size 10" },
+        { role: "assistant", content: "Options: Velocity Runner, Trail Beast GTX." },
+      ],
+    });
+    expect(promptJson).toContain("Trail Beast GTX");
+    expect(promptJson).toContain("add the second one");
+    expect(r.text).toMatch(/Trail Beast/);
+  });
+});
+
+describe("session ownership + limits", () => {
+  it("signed cookie round-trips; tampered/guessed ids rejected", () => {
+    const { sessionId, cookie } = issueSessionCookie();
+    expect(sessionFromCookie(cookie.split(";")[0]!)).toBe(sessionId);
+    expect(sessionFromCookie(`shopperos_session=${sessionId}.forged`)).toBeNull();
+    expect(sessionFromCookie(`shopperos_session=someone-else`)).toBeNull();
+    expect(sessionFromCookie(null)).toBeNull();
+  });
+  it("rate limit and model budget enforce caps", () => {
+    resetRateLimitsForTests();
+    process.env.SHOPPER_RATE_LIMIT_PER_MIN = "3";
+    process.env.SHOPPER_MODEL_REQUESTS_PER_DAY = "2";
+    try {
+      expect([1, 2, 3].map(() => checkRateLimit("s1"))).toEqual([true, true, true]);
+      expect(checkRateLimit("s1")).toBe(false);
+      expect(checkRateLimit("s2")).toBe(true);
+      expect([1, 2].map(() => checkModelBudget("s1"))).toEqual([true, true]);
+      expect(checkModelBudget("s1")).toBe(false);
+    } finally {
+      delete process.env.SHOPPER_RATE_LIMIT_PER_MIN;
+      delete process.env.SHOPPER_MODEL_REQUESTS_PER_DAY;
+      resetRateLimitsForTests();
+    }
+  });
+});
+
+describe("eval metric distinction", () => {
+  it("execution success != selection accuracy; missing selection in denominator", () => {
+    const task: BenchTask = {
+      id: "t1", category: "selection", request: "add bag",
+      script: [],
+      expected: {
+        cart: { "bag-1": 1 }, acceptableProductIds: ["bag-1"],
+        expectedTools: ["search_products", "add_to_cart"],
+        expectedArgs: [null, { productId: "bag-1", quantity: 1 }],
+        optimalSteps: 2, outcome: "cart:bag-1x1",
+      },
+    };
+    const trace = {
+      schema_version: 2 as const, task_id: "t1", task: "add bag",
+      agent_version: "x", prompt_version: "x", model_provider: "mock", model: "mock",
+      execution_backend: "service",
+      steps: [
+        { tool: "get_cart", args: {}, ok: true, retries: 0, startedAt: "", durationMs: 1 },
+        { tool: "add_to_cart", args: { productId: "bag-3", quantity: 1 }, ok: true, verification: "v", retries: 0, startedAt: "", durationMs: 1 },
+      ],
+      expected_outcome: "cart:bag-1x1", actual_outcome: "cart:bag-3x1",
+      latency_ms: 5, tokens: 0, cost_usd: 0, cost_kind: "mock_zero" as const, status: "ok" as const,
+    };
+    const result: TaskResult = {
+      taskId: "t1", category: "selection", success: false, trace,
+      cart: { "bag-3": 1 }, selectedProductIds: ["bag-3"],
+      recoveryAttempted: false, recoverySucceeded: false,
+    };
+    const m = computeMetrics([result], [task]);
+    expect(m.toolExecutionSuccessRate).toBe(1);       // both calls executed ok
+    expect(m.toolSelectionAccuracy).toBe(0.5);        // only add_to_cart position matches
+    expect(m.toolArgumentAccuracy).toBe(0);           // wrong productId arg
+    expect(m.productSelectionRate).toBe(0);           // wrong product, counted
+    expect(m.productSelectionN).toBe(1);
+  });
+});

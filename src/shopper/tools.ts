@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { ShopperService } from "./service.ts";
+import type { ShopperBackend } from "./backend.ts";
 import { withTimeout } from "./reliability.ts";
 import {
   AddToCartInput, CartOutput, CheckoutOutput, CompareInput, CompareOutput,
@@ -12,7 +12,7 @@ export interface ToolDef<I, O> {
   description: string;
   input: z.ZodType<I>;
   output: z.ZodType<O>;
-  run: (svc: ShopperService, sessionId: string, input: I) => Promise<O> | O;
+  run: (svc: ShopperBackend, sessionId: string, input: I) => Promise<O> | O;
 }
 
 export const TOOL_DEFS = {
@@ -57,7 +57,7 @@ export type ToolName = keyof typeof TOOL_DEFS;
 
 /** Execute with input+output validation; errors return structured, never throw to model loop. */
 export async function executeTool(
-  svc: ShopperService, sessionId: string, name: ToolName, rawInput: unknown,
+  svc: ShopperBackend, sessionId: string, name: ToolName, rawInput: unknown,
   opts: { timeoutMs?: number } = {},
 ): Promise<unknown> {
   const def = TOOL_DEFS[name] as ToolDef<unknown, unknown>;
@@ -76,6 +76,9 @@ export async function executeTool(
     if (e instanceof ShopperError)
       return { ok: false, error: { category: e.category, message: e.message, retryable: e.retryable } };
     const cat = (e as { category?: string })?.category;
+    if (cat && cat !== "tool_error")
+      return { ok: false, error: { category: cat, message: e instanceof Error ? e.message : String(e),
+        retryable: Boolean((e as { retryable?: boolean }).retryable) } };
     if (cat === "tool_timeout")
       return { ok: false, error: { category: cat, message: (e as Error).message, retryable: true } };
     return { ok: false, error: { category: "tool_error", message: e instanceof Error ? e.message : String(e), retryable: true } };
@@ -92,7 +95,7 @@ import { withRetry, LoopGuard, type RetryPolicy } from "./reliability.ts";
  * mutations retry only after a cart state check.
  */
 export async function executeToolReliable(
-  svc: ShopperService, sessionId: string, name: ToolName, rawInput: unknown,
+  svc: ShopperBackend, sessionId: string, name: ToolName, rawInput: unknown,
   opts: { policy?: RetryPolicy; timeoutMs?: number } = {},
 ): Promise<{ result: any; attempts: number; recovered: boolean }> {
   let input = rawInput;

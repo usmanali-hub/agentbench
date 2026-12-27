@@ -1,5 +1,7 @@
-import { generateText, stepCountIs, tool, type LanguageModel } from "ai";
+import { generateText, stepCountIs, tool, type LanguageModel, type ModelMessage } from "ai";
 import { ShopperService } from "./service.ts";
+import type { ShopperBackend } from "./backend.ts";
+import { estimateCostUsd } from "./provider.ts";
 import { TOOL_DEFS, executeToolReliable, type ToolName } from "./tools.ts";
 import { LoopGuard, fallbackText } from "./reliability.ts";
 import { TraceRecorder, type ShopperTrace } from "./trace.ts";
@@ -25,7 +27,57 @@ export interface AgentResult {
   text: string;
   trace: ShopperTrace;
   cart: Cart;
+  /** True only if final cart state verifies the claimed add/checkout. */
   verifiedAdd: boolean;
+}
+
+export interface HistoryMessage { role: "user" | "assistant"; content: string }
+
+/** Bounded conversation context: last 12 messages, 2000 chars each. */
+export function boundHistory(history: HistoryMessage[] | undefined): HistoryMessage[] {
+  return (history ?? [])
+    .filter((m) => (m.role === "user" || m.role === "assistant") && typeof m.content === "string" && m.content.trim())
+    .slice(-12)
+    .map((m) => ({ role: m.role, content: m.content.slice(0, 2000) }));
+}
+
+/**
+ * Final-state claim guard. A success claim in model text is allowed only
+ * when the FINAL cart (re-read after the run) contains the exact product
+ * and quantity the claim/tool calls imply, or checkout was prepared and
+ * the final cart is non-empty. Historical tool success is not proof:
+ * add-then-remove, wrong quantity, failed op, and no-tool claims fail.
+ */
+export function verifyFinalClaim(opts: {
+  text: string;
+  cart: Cart;
+  steps: Array<{ tool: string; args: Record<string, unknown>; ok?: boolean }>;
+}): { allowed: boolean; category?: string; verifiedAdd: boolean } {
+  const claimsAdd = /\b(added|in your cart|put .* in .* cart)\b/i.test(opts.text);
+  const claimsCheckout = /\b(checkout (is )?prepared|prepared (the )?checkout|ready to check ?out)\b/i.test(opts.text);
+  const adds = opts.steps.filter((s) => s.tool === "add_to_cart");
+  const okAdds = adds.filter((s) => s.ok);
+  // Net expected quantity per product from successful adds minus removes.
+  const net = new Map<string, number>();
+  for (const s of opts.steps) {
+    const pid = String((s.args as { productId?: string }).productId ?? "");
+    if (!pid || !s.ok) continue;
+    if (s.tool === "add_to_cart") net.set(pid, (net.get(pid) ?? 0) + Number((s.args as { quantity?: number }).quantity ?? 1));
+    if (s.tool === "remove_from_cart") net.set(pid, 0);
+  }
+  const finalQty = (pid: string) => opts.cart.items
+    .filter((i) => i.productId === pid).reduce((sum, i) => sum + i.quantity, 0);
+  const positiveNet = [...net.entries()].filter(([, q]) => q > 0);
+  const verifiedAdd = okAdds.length > 0 && positiveNet.length > 0 &&
+    positiveNet.every(([pid, q]) => finalQty(pid) >= q);
+  if (claimsAdd && !verifiedAdd)
+    return { allowed: false, category: "hallucinated_success", verifiedAdd: false };
+  if (claimsCheckout) {
+    const prepared = opts.steps.some((s) => s.tool === "prepare_checkout" && s.ok);
+    if (!prepared || opts.cart.items.length === 0)
+      return { allowed: false, category: "hallucinated_success", verifiedAdd };
+  }
+  return { allowed: true, verifiedAdd };
 }
 
 export async function runShopperAgent(opts: {
@@ -35,15 +87,19 @@ export async function runShopperAgent(opts: {
   request: string;
   sessionId?: string;
   service?: ShopperService;
+  /** Execution backend; defaults to service. Browser = Playwright. */
+  backend?: ShopperBackend;
+  /** Prior turns, bounded before entering the model prompt. */
+  history?: HistoryMessage[];
   expectedOutcome?: string;
   maxSteps?: number;
   taskId?: string;
 }): Promise<AgentResult> {
-  const svc = opts.service ?? new ShopperService();
+  const svc: ShopperBackend = opts.backend ?? opts.service ?? new ShopperService();
   const sessionId = opts.sessionId ?? "default";
   const recorder = new TraceRecorder(
     opts.taskId ?? `task-${Date.now()}`, opts.request,
-    opts.modelProvider ?? "unknown", opts.modelId ?? "unknown",
+    opts.modelProvider ?? "unknown", opts.modelId ?? "unknown", svc.backendName,
   );
   const clarify = needsClarification(opts.request);
   if (clarify) {
@@ -59,6 +115,7 @@ export async function runShopperAgent(opts: {
 
   const guard = new LoopGuard();
   let verifiedAdd = false;
+  svc.drainObservations?.(sessionId);
   const tools = Object.fromEntries(
     (Object.keys(TOOL_DEFS) as ToolName[]).map((name) => [
       name,
@@ -80,8 +137,10 @@ export async function runShopperAgent(opts: {
           }
           const r = result as { ok: boolean; data?: { verified?: boolean; verification?: string }; error?: { category: string } };
           if (name === "add_to_cart" && r.ok && r.data?.verified) verifiedAdd = true;
+          const observations = svc.drainObservations?.(sessionId) ?? [];
           recorder.record({
-            tool: name, args: input, result, ok: r.ok,
+            tool: name, args: input, result, ok: r.ok, backend: svc.backendName,
+            ...(observations.length ? { observations } : {}),
             ...(r.data?.verification ? { verification: r.data.verification } : {}),
             ...(r.error ? { failureCategory: r.error.category } : {}),
             retries: attempts - 1, startedAt, durationMs: Date.now() - t0,
@@ -94,10 +153,15 @@ export async function runShopperAgent(opts: {
 
   let result;
   try {
+    const history = boundHistory(opts.history);
+    const messages: ModelMessage[] = [
+      ...history.map((m) => ({ role: m.role, content: m.content }) as ModelMessage),
+      { role: "user", content: opts.request },
+    ];
     result = await generateText({
       model: opts.model,
       system: SYSTEM_PROMPT,
-      prompt: opts.request,
+      messages,
       tools,
       stopWhen: stepCountIs(opts.maxSteps ?? 8),
     });
@@ -122,23 +186,33 @@ export async function runShopperAgent(opts: {
 
   let text = result.text;
   let failureCategory: string | undefined;
-  // Hallucinated-success guard: claim without verified state is corrected, flagged.
-  if (/\b(added|in your cart)\b/i.test(text) && !verifiedAdd &&
-      recorder.steps.some((s) => s.tool === "add_to_cart")) {
-    text = "I could not verify that item in your cart, so I will not claim it was added.";
-    failureCategory = "hallucinated_success";
-  }
   const { cart } = await svc.getCart(sessionId);
+  // Final-state guard: re-read cart decides, not historical tool success.
+  const verdict = verifyFinalClaim({ text, cart, steps: recorder.steps });
+  verifiedAdd = verdict.verifiedAdd;
+  if (!verdict.allowed) {
+    text = "I could not verify that in your final cart state, so I will not claim it succeeded. " +
+      (cart.items.length
+        ? `Verified cart: ${cart.items.map((i) => `${i.productId}x${i.quantity}`).join(", ")}.`
+        : "Verified cart is empty.");
+    failureCategory = verdict.category;
+  }
   const actualOutcome = cart.items.length
     ? "cart:" + cart.items.map((i) => `${i.productId}x${i.quantity}`).sort().join(",")
     : "no_cart_change";
   const usage = result.usage;
+  const inputTokens = usage?.inputTokens;
+  const outputTokens = usage?.outputTokens;
+  const cost = estimateCostUsd(opts.modelProvider ?? "", opts.modelId ?? "", inputTokens, outputTokens);
   return {
     text, cart, verifiedAdd,
     trace: recorder.finish({
       expectedOutcome: opts.expectedOutcome ?? actualOutcome,
       actualOutcome,
       tokens: usage?.totalTokens ?? 0,
+      ...(inputTokens !== undefined ? { inputTokens } : {}),
+      ...(outputTokens !== undefined ? { outputTokens } : {}),
+      costUsd: cost.costUsd, costKind: cost.costKind,
       status: failureCategory ? "error" : "ok",
       ...(failureCategory ? { failureCategory } : {}),
     }),

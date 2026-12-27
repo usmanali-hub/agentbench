@@ -1,10 +1,13 @@
 import { NextResponse } from "next/server";
-import { z } from "zod";
 import { failureDemo } from "../../../src/web/planner";
+import { resolveSession, checkRateLimit } from "../../../src/web/session";
+
 export const runtime = "nodejs";
-const Body = z.object({ sessionId: z.string().min(1).max(128) });
 export async function POST(req: Request) {
-  const parsed = Body.safeParse(await req.json().catch(() => null));
-  if (!parsed.success) return NextResponse.json({ error: "invalid_input" }, { status: 400 });
-  return NextResponse.json(await failureDemo(parsed.data.sessionId));
+  await req.json().catch(() => null);
+  const { sessionId, setCookie } = resolveSession(req);
+  const headers: Record<string, string> = setCookie ? { "set-cookie": setCookie } : {};
+  if (!checkRateLimit(sessionId))
+    return NextResponse.json({ error: "rate_limited" }, { status: 429, headers });
+  return NextResponse.json(await failureDemo(sessionId), { headers });
 }

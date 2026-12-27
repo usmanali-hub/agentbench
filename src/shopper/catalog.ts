@@ -55,7 +55,8 @@ export class Catalog {
   }): Product[] {
     const terms = opts.query.toLowerCase().split(/\s+/).filter(Boolean);
     return RAW.filter((p) => {
-      const hay = `${p.name} ${p.category} ${Object.values(p.attributes).join(" ")}`.toLowerCase();
+      const synonyms = p.category === "audio" ? "headphones earbuds" : "";
+      const hay = `${p.name} ${p.category} ${synonyms} ${Object.values(p.attributes).join(" ")}`.toLowerCase();
       if (!terms.some((t) => hay.includes(t.replace(/s$/, "")))) return false;
       if (opts.category && p.category !== opts.category.toLowerCase()) return false;
       if (opts.maxPriceUsd !== undefined && p.priceUsd > opts.maxPriceUsd) return false;

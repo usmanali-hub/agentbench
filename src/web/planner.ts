@@ -1,8 +1,9 @@
 import { ShopperService } from "../shopper/service.ts";
 import { executeToolReliable, type ToolName } from "../shopper/tools.ts";
 import { TraceRecorder, type ShopperTrace } from "../shopper/trace.ts";
-import { needsClarification, runShopperAgent } from "../shopper/agent.ts";
-import { modelFromEnv } from "../shopper/provider.ts";
+import { needsClarification, runShopperAgent, boundHistory, type HistoryMessage } from "../shopper/agent.ts";
+import { modelFromEnv, hasProviderKey } from "../shopper/provider.ts";
+import type { ShopperBackend } from "../shopper/backend.ts";
 import type { Cart, Product } from "../shopper/schemas.ts";
 
 /**
@@ -15,6 +16,28 @@ import type { Cart, Product } from "../shopper/schemas.ts";
  * success is only reported after verified cart state is re-read.
  */
 export const service = new ShopperService();
+
+/**
+ * Execution backend selection: SHOPPER_BACKEND=browser runs tool calls
+ * as Playwright actions against the fixture storefront (lazy singleton);
+ * default service = deterministic in-memory. Traces record the backend.
+ */
+let browserBackend: ShopperBackend | null = null;
+export async function getBackend(): Promise<ShopperBackend> {
+  if ((process.env.SHOPPER_BACKEND ?? "service").toLowerCase() === "browser") {
+    if (!browserBackend) {
+      const { BrowserBackend } = await import("../../browser/browser-backend.ts");
+      browserBackend = await BrowserBackend.create({
+        ...(process.env.SHOPPER_STOREFRONT_URL ? { baseUrl: process.env.SHOPPER_STOREFRONT_URL } : {}),
+      });
+    }
+    return browserBackend;
+  }
+  return service;
+}
+export function backendName(): string {
+  return (process.env.SHOPPER_BACKEND ?? "service").toLowerCase() === "browser" ? "browser" : "service";
+}
 
 export interface ChatResult {
   mode: "real-model" | "scripted-mock";
@@ -66,9 +89,13 @@ async function tool(
 ) {
   const startedAt = new Date().toISOString();
   const t0 = Date.now();
-  const { result, attempts, recovered } = await executeToolReliable(service, sessionId, name, input);
+  const backend = await getBackend();
+  backend.drainObservations?.(sessionId);
+  const { result, attempts, recovered } = await executeToolReliable(backend, sessionId, name, input);
+  const observations = backend.drainObservations?.(sessionId) ?? [];
   recorder.record({
-    tool: name, args: input, result, ok: result.ok,
+    tool: name, args: input, result, ok: result.ok, backend: backend.backendName,
+    ...(observations.length ? { observations } : {}),
     ...(result.data?.verification ? { verification: result.data.verification } : {}),
     ...(result.error ? { failureCategory: result.error.category } : {}),
     retries: attempts - 1, startedAt, durationMs: Date.now() - t0,
@@ -78,13 +105,16 @@ async function tool(
 
 export async function chat(opts: {
   message: string; sessionId: string; lastProductIds?: string[];
+  history?: HistoryMessage[];
 }): Promise<ChatResult> {
   const { message, sessionId } = opts;
-  const hasKey = Boolean(process.env.ANTHROPIC_API_KEY || process.env.OPENAI_API_KEY);
-  if (hasKey && process.env.SHOPPER_MOCK !== "1") {
+  const history = boundHistory(opts.history);
+  if (hasProviderKey() && process.env.SHOPPER_MOCK !== "1") {
+    // Provider config errors surface clearly; no silent mock fallback.
     const { model, provider, modelId } = modelFromEnv();
     const r = await runShopperAgent({
-      model, modelProvider: provider, modelId, request: message, sessionId, service,
+      model, modelProvider: provider, modelId, request: message, sessionId,
+      backend: await getBackend(), history,
     });
     const products: Product[] = [];
     let comparison: ChatResult["comparison"] = null;
@@ -106,7 +136,7 @@ export async function chat(opts: {
 }
 
 async function mockChat(message: string, sessionId: string, lastProductIds: string[]): Promise<ChatResult> {
-  const recorder = new TraceRecorder(`web-${Date.now()}`, message, "mock", "scripted-mock-planner");
+  const recorder = new TraceRecorder(`web-${Date.now()}`, message, "mock", "scripted-mock-planner", backendName());
   const parsed = parseRequest(message);
   let products: Product[] = [];
   let comparison: ChatResult["comparison"] = null;
@@ -226,7 +256,7 @@ function finish(
 /** Deliberate failure + recovery demo: unavailable product, then verified alternative. */
 export async function failureDemo(sessionId: string): Promise<ChatResult> {
   const recorder = new TraceRecorder(`web-demo-${Date.now()}`,
-    "demo: add unavailable Cloud Walker, recover with in-stock alternative", "mock", "scripted-mock-planner");
+    "demo: add unavailable Cloud Walker, recover with in-stock alternative", "mock", "scripted-mock-planner", backendName());
   const bad = await tool(recorder, sessionId, "add_to_cart", {
     productId: "shoe-walk-1", quantity: 1, size: "9",
     idempotencyKey: `demo-${sessionId}-${Date.now()}`,
@@ -268,7 +298,7 @@ export async function cartAction(opts: {
     ? { productId: opts.productId, quantity: opts.quantity ?? 1, ...(opts.size ? { size: opts.size } : {}),
         idempotencyKey: opts.idempotencyKey ?? `web-${opts.sessionId}-${Date.now()}` }
     : opts.action === "remove" ? { productId: opts.productId } : {};
-  const recorder = new TraceRecorder(`web-cart-${Date.now()}`, `${opts.action} ${opts.productId ?? ""}`, "mock", "web-cart-action");
+  const recorder = new TraceRecorder(`web-cart-${Date.now()}`, `${opts.action} ${opts.productId ?? ""}`, "mock", "web-cart-action", backendName());
   const { result, recovered } = await tool(recorder, opts.sessionId, name, input);
   const cartRes = await tool(recorder, opts.sessionId, "get_cart", {});
   const cart = cartRes.result.data.cart as Cart;

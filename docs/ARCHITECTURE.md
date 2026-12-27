@@ -85,7 +85,7 @@ recovery, incorrect product, clarification, checkout) with independent
 expected assertions. `npm run eval` executes actual ShopperOS runs with a
 scripted mock model, labelled as such in every trace and report; it does not
 present synthetic traces as real-model executions. Metrics: task success
-(Wilson 95% CI), product selection, tool-call accuracy, argument validity,
+(Wilson 95% CI), product selection, tool execution success, tool selection accuracy, tool argument accuracy, argument validity,
 cart verification accuracy, recovery success, unnecessary/repeated calls,
 p50/p95 latency, cost per task and per success ($0 mock by construction;
 real-model cost not measured). Baseline (`eval/baseline.json`) is preserved;
@@ -127,3 +127,22 @@ tested for detection, recovery, and verified final state in CI.
 - Browser tests run in GitHub Actions; local run needs
   `npx playwright install chromium`.
 - One MCP cart session per server process.
+
+## Corrections v0.7.0
+
+- Backends: `ShopperBackend` interface; service (in-memory) vs browser
+  (Playwright fixture storefront, per-session browser contexts, DOM
+  cart verification, observations in traces). Agent and MCP share it.
+- Final-state claim guard: success text checked against final re-read
+  cart product+quantity / verified checkout preparation.
+- Metrics: execution success, selection accuracy (vs expectedTools),
+  argument accuracy (vs expectedArgs), product selection with full
+  denominator. Mock benchmark = deterministic tool-execution benchmark.
+  `eval:real` requires a provider key, separate result files.
+- History: bounded last-12 messages into the real agent prompt.
+- Provider: inferred from key; config errors explicit.
+- Sessions: signed HttpOnly cookie ownership, client IDs untrusted,
+  per-session rate limit + model budget. Local/demo only; production
+  needs real auth, shared limiter, persistent carts.
+- Traces: execution_backend, input/output tokens, cost_kind
+  estimated|unavailable|mock_zero.

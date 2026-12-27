@@ -15,8 +15,11 @@ import type { Page } from "@playwright/test";
 import { TraceRecorder, type ShopperTrace } from "../src/shopper/trace.ts";
 import type { FailMode } from "./storefront.ts";
 
-export interface BrowserCartItem { productId: string; quantity: number }
-export interface BrowserProduct { id: string; name: string; priceUsd: number }
+export interface BrowserCartItem { productId: string; quantity: number; name?: string; unitPriceUsd?: number; size?: string }
+export interface BrowserProduct {
+  id: string; name: string; priceUsd: number;
+  category?: string; rating?: number; stock?: number; sizes?: string[]; colors?: string[];
+}
 
 export function classifyBrowserError(e: unknown): string {
   const m = e instanceof Error ? e.message : String(e);
@@ -26,9 +29,11 @@ export function classifyBrowserError(e: unknown): string {
 }
 
 export class BrowserShopperError extends Error {
-  category: string;
+  category: string; retryable: boolean;
   constructor(category: string, message: string) {
     super(message); this.name = "BrowserShopperError"; this.category = category;
+    this.retryable = ["cart_timeout", "session_expired", "unexpected_navigation",
+      "browser_disconnected", "verification_failed", "wrong_quantity", "popup_blocked"].includes(category);
   }
 }
 
@@ -131,13 +136,18 @@ export class BrowserShopper {
       const id = await card.getAttribute("data-product-id");
       const name = (await card.getByRole("link").innerText()).trim();
       const price = Number((await card.getByTestId("price").innerText()).replace(/[^0-9.]/g, ""));
-      if (id) out.push({ id, name, priceUsd: price });
+      const csv = async (a: string) => ((await card.getAttribute(a)) ?? "").split(",").filter(Boolean);
+      if (id) out.push({ id, name, priceUsd: price,
+        category: (await card.getAttribute("data-category")) ?? undefined,
+        rating: Number(await card.getAttribute("data-rating")),
+        stock: Number(await card.getAttribute("data-stock")),
+        sizes: await csv("data-sizes"), colors: await csv("data-colors") });
     }
     await this.#record("search_products", true, `search "${query}" returned ${out.length} product(s) from DOM`);
     return out;
   }
 
-  async openProduct(productId: string): Promise<{ name: string; priceUsd: number; available: boolean }> {
+  async openProduct(productId: string): Promise<BrowserProduct & { available: boolean }> {
     await this.page.goto(this.#url(`/product/${productId}`));
     await this.dismissPopup();
     const heading = this.page.getByTestId("product-name");
@@ -147,8 +157,13 @@ export class BrowserShopper {
     const name = (await heading.innerText()).trim();
     const priceUsd = Number((await this.page.getByTestId("price").innerText()).replace(/[^0-9.]/g, ""));
     const available = await this.page.getByTestId("unavailable").count() === 0;
+    const csv = async (a: string) => ((await heading.getAttribute(a)) ?? "").split(",").filter(Boolean);
     await this.#record("get_product", true, `${productId} detail verified: ${name} $${priceUsd} available=${available}`);
-    return { name, priceUsd, available };
+    return { id: productId, name, priceUsd, available,
+      category: (await heading.getAttribute("data-category")) ?? undefined,
+      rating: Number(await heading.getAttribute("data-rating")),
+      stock: Number(await heading.getAttribute("data-stock")),
+      sizes: await csv("data-sizes"), colors: await csv("data-colors") };
   }
 
   async getCart(): Promise<BrowserCartItem[]> {
@@ -163,9 +178,13 @@ export class BrowserShopper {
     const out: BrowserCartItem[] = [];
     for (let i = 0; i < await rows.count(); i++) {
       const row = rows.nth(i);
+      const size = await row.getAttribute("data-size");
       out.push({
         productId: (await row.getAttribute("data-product-id")) ?? "",
         quantity: Number(await row.getAttribute("data-quantity")),
+        name: (await row.getAttribute("data-name")) ?? undefined,
+        unitPriceUsd: Number(await row.getAttribute("data-unit-price")),
+        ...(size ? { size } : {}),
       });
     }
     return out;
@@ -299,6 +318,28 @@ export class BrowserShopper {
     const verification = `cart page verified: ${productId} qty ${expected}`;
     await this.#record("add_to_cart", true, verification, retries);
     return { cart, verified: true as const, verification, retries };
+  }
+
+  /** Remove via cart page, verify absent from DOM. */
+  async removeFromCart(productId: string):
+    Promise<{ cart: BrowserCartItem[]; verified: true; verification: string; retries: number }> {
+    this.assertConnected();
+    const before = await this.getCart();
+    if (!before.some((i) => i.productId === productId)) {
+      await this.#record("remove_from_cart", false, `${productId} not in cart`, 0, "not_in_cart");
+      throw new BrowserShopperError("not_in_cart", `${productId} is not in the cart`);
+    }
+    const row = this.page.locator(`[data-testid="cart-item"][data-product-id="${productId}"]`).first();
+    await row.getByRole("button", { name: "Remove" }).click();
+    await this.page.waitForURL(/\/cart(\?|$)/, { timeout: this.verifyTimeoutMs });
+    const after = await this.#readCartDom();
+    if (after.some((i) => i.productId === productId)) {
+      await this.#record("remove_from_cart", false, `${productId} still present after remove`, 0, "verification_failed");
+      throw new BrowserShopperError("verification_failed", `${productId} still present after remove`);
+    }
+    const verification = `cart page verified: ${productId} absent`;
+    await this.#record("remove_from_cart", true, verification);
+    return { cart: after, verified: true, verification, retries: 0 };
   }
 
   async prepareCheckout(): Promise<{ status: "approval_required"; detail: string }> {

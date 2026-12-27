@@ -12,6 +12,7 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { ShopperService } from "./service.ts";
+import type { ShopperBackend } from "./backend.ts";
 import { TOOL_DEFS, executeToolReliable, type ToolName } from "./tools.ts";
 import {
   CartData, CheckoutData, CompareData, GetProductData, SearchData,
@@ -35,6 +36,8 @@ const READ_ONLY: ReadonlySet<ToolName> = new Set([
 
 export interface McpOptions {
   service?: ShopperService;
+  /** Execution backend; browser = Playwright storefront actions. */
+  backend?: ShopperBackend;
   /** One cart session per server process; override via env in entrypoint. */
   sessionId?: string;
   /** Called with an AgentBench trace-v2 record after every tool call. */
@@ -42,7 +45,7 @@ export interface McpOptions {
 }
 
 export function createShopperMcpServer(opts: McpOptions = {}): McpServer {
-  const svc = opts.service ?? new ShopperService();
+  const svc: ShopperBackend = opts.backend ?? opts.service ?? new ShopperService();
   const sessionId = opts.sessionId ?? "mcp-session";
   const server = new McpServer({ name: "shopperos", version: "0.3.0" });
   let callSeq = 0;
@@ -70,8 +73,9 @@ export function createShopperMcpServer(opts: McpOptions = {}): McpServer {
       async (args: Record<string, unknown>) => {
         const started = Date.now();
         const recorder = new TraceRecorder(
-          `mcp-${++callSeq}`, `mcp:${name}`, "mcp", "shopperos-mcp",
+          `mcp-${++callSeq}`, `mcp:${name}`, "mcp", "shopperos-mcp", svc.backendName,
         );
+        svc.drainObservations?.(sessionId);
         const reliable = await executeToolReliable(svc, sessionId, name, args ?? {});
         const out = reliable.result as {
           ok: boolean;
@@ -81,8 +85,10 @@ export function createShopperMcpServer(opts: McpOptions = {}): McpServer {
         const cartOutcome = out.data?.cart?.items.length
           ? "cart:" + out.data.cart.items.map((i) => `${i.productId}x${i.quantity}`).join(",")
           : "cart:empty";
+        const observations = svc.drainObservations?.(sessionId) ?? [];
         recorder.record({
-          tool: name,
+          tool: name, backend: svc.backendName,
+          ...(observations.length ? { observations } : {}),
           args: (args ?? {}) as Record<string, unknown>,
           result: out,
           ok: out.ok,
