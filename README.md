@@ -337,7 +337,15 @@ service for unit tests/fast eval; `SHOPPER_BACKEND=browser` executes
 the same tool calls as real Playwright actions against the fixture
 storefront (`browser/browser-backend.ts`, isolated browser context per
 session, cart verified from cart-page DOM, browser observations and
-recovery steps recorded in trace steps). Integration proof:
+recovery steps recorded in trace steps). Every operation, including
+search and product inspection, runs in the caller's own session
+context (serialized per session, concurrent across sessions; no shared
+search session), and observations are attributed to that session in
+traces. Browser `add_to_cart` enforces its idempotency key: intent and
+exact expected quantity are recorded before the click, a same-key
+retry re-reads the browser cart and never clicks again if the quantity
+already landed (timeout-after-click included), and a new key is a new
+operation. Integration proof:
 `browser/tests/agent-browser.spec.ts` (agent + MCP tool calls reach
 Playwright; trace `execution_backend: "browser"`).
 
@@ -348,10 +356,15 @@ npx playwright install chromium && npm run test:browser
 ```
 
 **Claim guard.** Model success text is allowed only when the final
-re-read cart contains the exact product and quantity (or checkout was
-prepared with a non-empty final cart). No-tool claims, add-then-remove,
-wrong quantity, and failed operations are corrected and flagged
-`hallucinated_success` (`verifyFinalClaim`, 6 regression tests).
+re-read cart exactly matches the initial cart plus successful
+additions/removals: exact quantity (excessive quantity fails, not
+>=), and a product named in the response must be the product actually
+added and verified (claiming product B when only A landed fails).
+Checkout claims require a successful `prepare_checkout` and an exact
+final cart. No-tool claims, add-then-remove, wrong/excessive quantity,
+wrong named product, pre-existing-cart confusion, multi-product
+mismatch, and failed operations are corrected and flagged
+`hallucinated_success` (`verifyFinalClaim` regression tests).
 
 **Evaluation names are literal.** Tool execution success (calls that
 ran ok) is distinct from tool selection accuracy (actual sequence vs

@@ -96,3 +96,127 @@ test("MCP tools execute through same browser backend", async () => {
     expect(backend.actionLog).toContain("add_to_cart:mcp-browser-1:bag-1x1");
   } finally { await backend.close(); }
 });
+
+test("concurrent sessions: search/inspect/add isolated, observations attributed per session", async () => {
+  const backend = await BrowserBackend.create();
+  try {
+    const [searchA, searchB] = await Promise.all([
+      backend.search("user-a", { query: "running shoes", size: "10" }),
+      backend.search("user-b", { query: "backpack" }),
+    ]);
+    expect(searchA.products.map((p) => p.id)).toContain("shoe-run-1");
+    expect(searchB.products.map((p) => p.id)).toContain("bag-1");
+    const [detailA, detailB] = await Promise.all([
+      backend.getProduct("user-a", "shoe-run-1"),
+      backend.getProduct("user-b", "bag-1"),
+    ]);
+    expect(detailA.product.name).toBe("Velocity Runner");
+    expect(detailB.product.name).toBe("Metro Backpack 20L");
+    await Promise.all([
+      backend.addToCart("user-a", "shoe-run-1", 1, "10", "a-key-1"),
+      backend.addToCart("user-b", "bag-1", 1, undefined, "b-key-1"),
+    ]);
+    const [cartA, cartB] = await Promise.all([backend.getCart("user-a"), backend.getCart("user-b")]);
+    expect(cartA.cart.items).toEqual([expect.objectContaining({ productId: "shoe-run-1", quantity: 1 })]);
+    expect(cartB.cart.items).toEqual([expect.objectContaining({ productId: "bag-1", quantity: 1 })]);
+    expect(backend.actionLog).toContain("search:user-a:running shoes");
+    expect(backend.actionLog).toContain("search:user-b:backpack");
+    expect(backend.actionLog).toContain("get_product:user-a:shoe-run-1");
+    expect(backend.actionLog.some((a) => a.includes("__search__"))).toBe(false);
+    const obsA = backend.drainObservations("user-a");
+    const obsB = backend.drainObservations("user-b");
+    expect(obsA.length).toBeGreaterThan(0);
+    expect(obsA.every((o) => o.sessionId === "user-a")).toBe(true);
+    expect(obsA.some((o) => o.action === "search_products" && String(o.detail).includes("running shoes"))).toBe(true);
+    expect(obsA.some((o) => String(o.detail).includes("backpack"))).toBe(false);
+    expect(obsB.every((o) => o.sessionId === "user-b")).toBe(true);
+    expect(obsB.some((o) => o.action === "search_products" && String(o.detail).includes("backpack"))).toBe(true);
+  } finally { await backend.close(); }
+});
+
+test("agent trace: search + get_product observations attributed to agent session", async () => {
+  const backend = await BrowserBackend.create();
+  try {
+    const r = await runShopperAgent({
+      model: mockModel([
+        { tool: "search_products", input: { query: "backpack" } },
+        { tool: "get_product", input: { productId: "bag-1" } },
+        { tool: "add_to_cart", input: { productId: "bag-1", quantity: 1 } },
+        { text: "Added Metro Backpack 20L. Verified in your cart." },
+      ]),
+      request: "add the backpack",
+      sessionId: "agent-trace-1", backend,
+      modelProvider: "mock", modelId: "scripted-mock",
+    });
+    expect(r.verifiedAdd).toBe(true);
+    const searchStep = r.trace.steps.find((s) => s.tool === "search_products")!;
+    const getStep = r.trace.steps.find((s) => s.tool === "get_product")!;
+    expect((searchStep.observations ?? []).some(
+      (o) => o.action === "search_products" && o.sessionId === "agent-trace-1")).toBe(true);
+    expect((getStep.observations ?? []).some(
+      (o) => o.action === "get_product" && o.sessionId === "agent-trace-1")).toBe(true);
+    expect(backend.actionLog).toContain("search:agent-trace-1:backpack");
+  } finally { await backend.close(); }
+});
+
+test("browser add idempotency: repeat key no duplicate, new key new operation", async () => {
+  const backend = await BrowserBackend.create();
+  try {
+    const first = await backend.addToCart("idem-1", "bag-1", 1, undefined, "key-1");
+    expect(first.cart.items).toEqual([expect.objectContaining({ productId: "bag-1", quantity: 1 })]);
+    const replay = await backend.addToCart("idem-1", "bag-1", 1, undefined, "key-1");
+    expect(replay.verification).toContain("idempotent replay");
+    expect(replay.cart.items).toEqual([expect.objectContaining({ productId: "bag-1", quantity: 1 })]);
+    await expect(backend.addToCart("idem-1", "bottle-1", 1, undefined, "key-1"))
+      .rejects.toMatchObject({ category: "duplicate_operation" });
+    const second = await backend.addToCart("idem-1", "bag-1", 1, undefined, "key-2");
+    expect(second.cart.items).toEqual([expect.objectContaining({ productId: "bag-1", quantity: 2 })]);
+    // Same key in a different session is independent.
+    const other = await backend.addToCart("idem-2", "bag-1", 1, undefined, "key-1");
+    expect(other.cart.items).toEqual([expect.objectContaining({ productId: "bag-1", quantity: 1 })]);
+  } finally { await backend.close(); }
+});
+
+test("browser add idempotency: timeout after click, retry re-reads cart, no second addition", async () => {
+  const backend = await BrowserBackend.create({ addFaultOnce: "timeout_after_click" });
+  try {
+    await expect(backend.addToCart("idem-timeout", "bag-1", 1, undefined, "key-t"))
+      .rejects.toMatchObject({ category: "cart_timeout" });
+    // The click landed despite the timeout seen by the caller.
+    expect((await backend.getCart("idem-timeout")).cart.items)
+      .toEqual([expect.objectContaining({ productId: "bag-1", quantity: 1 })]);
+    const retry = await backend.addToCart("idem-timeout", "bag-1", 1, undefined, "key-t");
+    expect(retry.verification).toContain("idempotent replay");
+    expect(retry.cart.items).toEqual([expect.objectContaining({ productId: "bag-1", quantity: 1 })]);
+  } finally { await backend.close(); }
+});
+
+test("browser add idempotency: failure before click, retry adds exactly once", async () => {
+  const backend = await BrowserBackend.create({ addFaultOnce: "fail_before_click" });
+  try {
+    await expect(backend.addToCart("idem-retry", "bag-1", 2, undefined, "key-r"))
+      .rejects.toMatchObject({ category: "cart_timeout" });
+    expect((await backend.getCart("idem-retry")).cart.items).toHaveLength(0);
+    const retry = await backend.addToCart("idem-retry", "bag-1", 2, undefined, "key-r");
+    expect(retry.verified).toBe(true);
+    expect(retry.cart.items).toEqual([expect.objectContaining({ productId: "bag-1", quantity: 2 })]);
+    const replay = await backend.addToCart("idem-retry", "bag-1", 2, undefined, "key-r");
+    expect(replay.cart.items).toEqual([expect.objectContaining({ productId: "bag-1", quantity: 2 })]);
+  } finally { await backend.close(); }
+});
+
+test("MCP search runs in MCP session, not a shared search session", async () => {
+  const backend = await BrowserBackend.create();
+  try {
+    const server = createShopperMcpServer({ backend, sessionId: "mcp-search-1" });
+    const client = new Client({ name: "mcp-search-test", version: "0.0.1" });
+    const [ct, st] = InMemoryTransport.createLinkedPair();
+    await Promise.all([server.connect(st), client.connect(ct)]);
+    const search = await client.callTool({
+      name: "search_products", arguments: { query: "backpack" },
+    }) as unknown as { structuredContent: { ok: boolean } };
+    expect(search.structuredContent.ok).toBe(true);
+    expect(backend.actionLog).toContain("search:mcp-search-1:backpack");
+    expect(backend.actionLog.some((a) => a.includes("__search__"))).toBe(false);
+  } finally { await backend.close(); }
+});

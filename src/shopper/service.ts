@@ -39,16 +39,16 @@ export class ShopperService {
     this.catalog = catalog; this.carts = carts;
   }
 
-  search(input: Parameters<Catalog["search"]>[0]) {
+  search(_sessionId: string, input: Parameters<Catalog["search"]>[0]) {
     return { products: this.catalog.search(input) };
   }
-  getProduct(productId: string) {
+  getProduct(_sessionId: string, productId: string) {
     const product = this.catalog.get(productId);
     if (!product) throw new ShopperError("product_not_found", `No product ${productId} in catalog`);
     return { product };
   }
-  compare(productIds: string[]) {
-    const products = productIds.map((id) => this.getProduct(id).product);
+  compare(_sessionId: string, productIds: string[]) {
+    const products = productIds.map((id) => this.getProduct(_sessionId, id).product);
     const cheapest = [...products].sort((a, b) => a.priceUsd - b.priceUsd)[0]!;
     const best = [...products].sort((a, b) => b.rating - a.rating)[0]!;
     return { products, cheapestId: cheapest.id, highestRatedId: best.id };
@@ -57,7 +57,7 @@ export class ShopperService {
     return { cart: toCart(await this.carts.get(sessionId)), verified: true, verification: "cart re-read from repository" };
   }
   async addToCart(sessionId: string, productId: string, quantity: number, size?: string, idempotencyKey?: string) {
-    const { product } = this.getProduct(productId);
+    const { product } = this.getProduct(sessionId, productId);
     if (product.stock <= 0) throw new ShopperError("product_unavailable", `${product.name} is out of stock`);
     if (quantity > product.stock) throw new ShopperError("insufficient_stock", `Only ${product.stock} in stock`);
     if (product.sizes.length && !size) throw new ShopperError("missing_size", `${product.name} needs a size: ${product.sizes.join(", ")}`);

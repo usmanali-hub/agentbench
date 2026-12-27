@@ -19,9 +19,11 @@ export interface CheckoutResult {
 }
 export interface ShopperBackend {
   readonly backendName: "service" | "browser";
-  search(input: SearchArgs): Promise<{ products: Product[] }> | { products: Product[] };
-  getProduct(productId: string): Promise<{ product: Product }> | { product: Product };
-  compare(productIds: string[]):
+  /** sessionId scopes every operation: browser search/inspection run in
+   *  that session's isolated context, never a shared search context. */
+  search(sessionId: string, input: SearchArgs): Promise<{ products: Product[] }> | { products: Product[] };
+  getProduct(sessionId: string, productId: string): Promise<{ product: Product }> | { product: Product };
+  compare(sessionId: string, productIds: string[]):
     Promise<{ products: Product[]; cheapestId: string; highestRatedId: string }> |
     { products: Product[]; cheapestId: string; highestRatedId: string };
   addToCart(sessionId: string, productId: string, quantity: number, size?: string, idempotencyKey?: string): Promise<CartResult>;

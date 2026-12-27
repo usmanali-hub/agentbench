@@ -6,6 +6,7 @@ import { TOOL_DEFS, executeToolReliable, type ToolName } from "./tools.ts";
 import { LoopGuard, fallbackText } from "./reliability.ts";
 import { TraceRecorder, type ShopperTrace } from "./trace.ts";
 import type { Cart } from "./schemas.ts";
+import { Catalog } from "./catalog.ts";
 
 export const SYSTEM_PROMPT = `You are ShopperOS, a shopping agent.
 Rules: use tools for every product fact. Never invent price, stock, rating, or availability.
@@ -42,39 +43,97 @@ export function boundHistory(history: HistoryMessage[] | undefined): HistoryMess
 }
 
 /**
- * Final-state claim guard. A success claim in model text is allowed only
- * when the FINAL cart (re-read after the run) contains the exact product
- * and quantity the claim/tool calls imply, or checkout was prepared and
- * the final cart is non-empty. Historical tool success is not proof:
- * add-then-remove, wrong quantity, failed op, and no-tool claims fail.
+ * Final-state claim guard. A success claim in model text is allowed
+ * only when the FINAL cart (re-read after the run) exactly matches
+ * the state implied by the initial cart plus successful additions and
+ * removals during the run:
+ * - Exact quantity, not >=: excessive quantity fails.
+ * - Product identity: a product named in the response must be one
+ *   that was actually added (net of removals) and verified in the
+ *   final cart. Claiming product B when only A was verified fails.
+ * - Pre-existing cart quantities are accounted for: initial x1 plus
+ *   a successful add of x1 requires final x2 exactly.
+ * - Multiple products: every touched product must match exactly.
+ * - Checkout claims require a successful prepare_checkout AND a
+ *   final cart exactly matching the expected state, non-empty.
+ * Historical tool success alone is never proof of final state.
  */
 export function verifyFinalClaim(opts: {
   text: string;
   cart: Cart;
-  steps: Array<{ tool: string; args: Record<string, unknown>; ok?: boolean }>;
+  /** Cart before the run; defaults to empty. */
+  initialCart?: Cart;
+  steps: Array<{ tool: string; args: Record<string, unknown>; ok?: boolean; result?: unknown }>;
+  /** Products the guard can recognize by name in the response.
+   *  Defaults to names found in step results and cart items. */
+  knownProducts?: Array<{ id: string; name: string }>;
 }): { allowed: boolean; category?: string; verifiedAdd: boolean } {
   const claimsAdd = /\b(added|in your cart|put .* in .* cart)\b/i.test(opts.text);
   const claimsCheckout = /\b(checkout (is )?prepared|prepared (the )?checkout|ready to check ?out)\b/i.test(opts.text);
-  const adds = opts.steps.filter((s) => s.tool === "add_to_cart");
-  const okAdds = adds.filter((s) => s.ok);
-  // Net expected quantity per product from successful adds minus removes.
-  const net = new Map<string, number>();
+
+  const qtyMap = (cart?: Cart) => {
+    const m = new Map<string, number>();
+    for (const i of cart?.items ?? []) m.set(i.productId, (m.get(i.productId) ?? 0) + i.quantity);
+    return m;
+  };
+  // Expected final quantity per product: initial, then replay only
+  // successful mutations in order (remove clears the product).
+  const expected = qtyMap(opts.initialCart);
+  const touched = new Set<string>();
+  const netAdded = new Map<string, number>();
+  let okAdds = 0;
   for (const s of opts.steps) {
     const pid = String((s.args as { productId?: string }).productId ?? "");
     if (!pid || !s.ok) continue;
-    if (s.tool === "add_to_cart") net.set(pid, (net.get(pid) ?? 0) + Number((s.args as { quantity?: number }).quantity ?? 1));
-    if (s.tool === "remove_from_cart") net.set(pid, 0);
+    if (s.tool === "add_to_cart") {
+      const q = Number((s.args as { quantity?: number }).quantity ?? 1);
+      expected.set(pid, (expected.get(pid) ?? 0) + q);
+      netAdded.set(pid, (netAdded.get(pid) ?? 0) + q);
+      touched.add(pid); okAdds++;
+    }
+    if (s.tool === "remove_from_cart") {
+      expected.set(pid, 0);
+      netAdded.set(pid, 0);
+      touched.add(pid);
+    }
   }
-  const finalQty = (pid: string) => opts.cart.items
-    .filter((i) => i.productId === pid).reduce((sum, i) => sum + i.quantity, 0);
-  const positiveNet = [...net.entries()].filter(([, q]) => q > 0);
-  const verifiedAdd = okAdds.length > 0 && positiveNet.length > 0 &&
-    positiveNet.every(([pid, q]) => finalQty(pid) >= q);
-  if (claimsAdd && !verifiedAdd)
-    return { allowed: false, category: "hallucinated_success", verifiedAdd: false };
+  const finalQty = qtyMap(opts.cart);
+  const exactFor = (pid: string) => (finalQty.get(pid) ?? 0) === (expected.get(pid) ?? 0);
+  const allTouchedExact = [...touched].every(exactFor);
+  const anyNetAdded = [...netAdded.values()].some((q) => q > 0);
+  const verifiedAdd = okAdds > 0 && anyNetAdded && allTouchedExact;
+
+  if (claimsAdd) {
+    if (!verifiedAdd)
+      return { allowed: false, category: "hallucinated_success", verifiedAdd: false };
+    // Bind the product named in the response to the verified cart.
+    const known = new Map<string, string>(); // id -> name
+    for (const p of opts.knownProducts ?? []) known.set(p.id, p.name);
+    for (const i of [...(opts.initialCart?.items ?? []), ...opts.cart.items])
+      if (i.name) known.set(i.productId, i.name);
+    const harvest = (v: unknown): void => {
+      if (!v || typeof v !== "object") return;
+      const o = v as Record<string, unknown>;
+      if (typeof o.id === "string" && typeof o.name === "string") known.set(o.id, o.name);
+      if (typeof o.productId === "string" && typeof o.name === "string") known.set(o.productId, o.name);
+      for (const val of Object.values(o)) harvest(val);
+    };
+    for (const s of opts.steps) harvest(s.result);
+    const text = opts.text.toLowerCase();
+    for (const [id, name] of known) {
+      const mentioned = text.includes(name.toLowerCase()) || text.includes(id.toLowerCase());
+      if (!mentioned) continue;
+      // Named product must be net-added this run and exact in final cart.
+      if ((netAdded.get(id) ?? 0) <= 0 || !exactFor(id))
+        return { allowed: false, category: "hallucinated_success", verifiedAdd: false };
+    }
+  }
   if (claimsCheckout) {
     const prepared = opts.steps.some((s) => s.tool === "prepare_checkout" && s.ok);
-    if (!prepared || opts.cart.items.length === 0)
+    const finalMatchesExpected = opts.cart.items.length > 0 &&
+      [...expected.entries()].every(([pid, q]) => (finalQty.get(pid) ?? 0) === q) &&
+      [...finalQty.keys()].every((pid) => expected.has(pid));
+    if (!prepared || !finalMatchesExpected)
       return { allowed: false, category: "hallucinated_success", verifiedAdd };
   }
   return { allowed: true, verifiedAdd };
@@ -115,6 +174,7 @@ export async function runShopperAgent(opts: {
 
   const guard = new LoopGuard();
   let verifiedAdd = false;
+  const { cart: initialCart } = await svc.getCart(sessionId);
   svc.drainObservations?.(sessionId);
   const tools = Object.fromEntries(
     (Object.keys(TOOL_DEFS) as ToolName[]).map((name) => [
@@ -188,7 +248,10 @@ export async function runShopperAgent(opts: {
   let failureCategory: string | undefined;
   const { cart } = await svc.getCart(sessionId);
   // Final-state guard: re-read cart decides, not historical tool success.
-  const verdict = verifyFinalClaim({ text, cart, steps: recorder.steps });
+  const verdict = verifyFinalClaim({
+    text, cart, initialCart, steps: recorder.steps,
+    knownProducts: new Catalog().all().map((p) => ({ id: p.id, name: p.name })),
+  });
   verifiedAdd = verdict.verifiedAdd;
   if (!verdict.allowed) {
     text = "I could not verify that in your final cart state, so I will not claim it succeeded. " +

@@ -221,3 +221,118 @@ describe("eval metric distinction", () => {
     expect(m.productSelectionN).toBe(1);
   });
 });
+
+describe("final cart exact quantity + product identity (7 regression cases)", () => {
+  const named = (items: Array<[string, string, number]>): Cart => ({
+    items: items.map(([productId, name, quantity]) => ({ productId, name, quantity, unitPriceUsd: 10 })),
+    subtotalUsd: 10 * items.reduce((s, [, , q]) => s + q, 0),
+    itemCount: items.reduce((s, [, , q]) => s + q, 0),
+  });
+  const known = [
+    { id: "bag-1", name: "Metro Backpack 20L" },
+    { id: "bottle-1", name: "Steel Bottle 1L" },
+  ];
+  const add = (productId: string, quantity = 1, ok = true) =>
+    ({ tool: "add_to_cart", args: { productId, quantity }, ok });
+
+  it("1. correct product and exact quantity allowed", () => {
+    const v = verifyFinalClaim({
+      text: "Added Metro Backpack 20L to your cart.",
+      cart: named([["bag-1", "Metro Backpack 20L", 1]]),
+      steps: [add("bag-1")], knownProducts: known,
+    });
+    expect(v).toMatchObject({ allowed: true, verifiedAdd: true });
+  });
+  it("2. correct product but excessive quantity rejected (not >=)", () => {
+    const v = verifyFinalClaim({
+      text: "Added Metro Backpack 20L to your cart.",
+      cart: named([["bag-1", "Metro Backpack 20L", 2]]),
+      steps: [add("bag-1", 1)], knownProducts: known,
+    });
+    expect(v.allowed).toBe(false);
+    expect(v.verifiedAdd).toBe(false);
+  });
+  it("3. wrong product named in response rejected, unit and agent level", async () => {
+    const v = verifyFinalClaim({
+      text: "Added Steel Bottle 1L to your cart.",
+      cart: named([["bag-1", "Metro Backpack 20L", 1]]),
+      steps: [add("bag-1")], knownProducts: known,
+    });
+    expect(v.allowed).toBe(false);
+    const r = await runShopperAgent({
+      model: mockModel([
+        { tool: "add_to_cart", input: { productId: "bag-1", quantity: 1 } },
+        { text: "Added Steel Bottle 1L to your cart." },
+      ]),
+      request: "add backpack",
+    });
+    expect(r.verifiedAdd).toBe(false);
+    expect(r.text).toMatch(/could not verify/);
+    expect(r.trace.failure_category).toBe("hallucinated_success");
+  });
+  it("4. product added and subsequently removed rejected", () => {
+    const v = verifyFinalClaim({
+      text: "Added Metro Backpack 20L to your cart.",
+      cart: emptyCart,
+      steps: [add("bag-1"), { tool: "remove_from_cart", args: { productId: "bag-1" }, ok: true }],
+      knownProducts: known,
+    });
+    expect(v.allowed).toBe(false);
+  });
+  it("5. product already in cart: initial + add must equal final exactly", () => {
+    const initialCart = named([["bag-1", "Metro Backpack 20L", 1]]);
+    expect(verifyFinalClaim({
+      text: "Added Metro Backpack 20L to your cart.",
+      cart: named([["bag-1", "Metro Backpack 20L", 2]]),
+      initialCart, steps: [add("bag-1")], knownProducts: known,
+    }).allowed).toBe(true);
+    // Final still at initial quantity: the claimed add is not proven.
+    expect(verifyFinalClaim({
+      text: "Added Metro Backpack 20L to your cart.",
+      cart: named([["bag-1", "Metro Backpack 20L", 1]]),
+      initialCart, steps: [add("bag-1")], knownProducts: known,
+    }).allowed).toBe(false);
+    // Pre-existing item alone never proves an add this run.
+    expect(verifyFinalClaim({
+      text: "Added Metro Backpack 20L to your cart.",
+      cart: initialCart, initialCart, steps: [], knownProducts: known,
+    }).allowed).toBe(false);
+  });
+  it("6. multiple products: all must match exactly", () => {
+    const steps = [add("bag-1"), add("bottle-1", 2)];
+    expect(verifyFinalClaim({
+      text: "Added Metro Backpack 20L and Steel Bottle 1L to your cart.",
+      cart: named([["bag-1", "Metro Backpack 20L", 1], ["bottle-1", "Steel Bottle 1L", 2]]),
+      steps, knownProducts: known,
+    }).allowed).toBe(true);
+    expect(verifyFinalClaim({
+      text: "Added Metro Backpack 20L and Steel Bottle 1L to your cart.",
+      cart: named([["bag-1", "Metro Backpack 20L", 1], ["bottle-1", "Steel Bottle 1L", 3]]),
+      steps, knownProducts: known,
+    }).allowed).toBe(false);
+    expect(verifyFinalClaim({
+      text: "Added Metro Backpack 20L and Steel Bottle 1L to your cart.",
+      cart: named([["bag-1", "Metro Backpack 20L", 1]]),
+      steps, knownProducts: known,
+    }).allowed).toBe(false);
+  });
+  it("7. failed mutation followed by unsupported success claim rejected", () => {
+    const v = verifyFinalClaim({
+      text: "Added Metro Backpack 20L to your cart.",
+      cart: emptyCart, steps: [add("bag-1", 1, false)], knownProducts: known,
+    });
+    expect(v.allowed).toBe(false);
+    expect(v.category).toBe("hallucinated_success");
+  });
+  it("checkout claim requires prepared op and exact final cart", () => {
+    const steps = [add("bag-1"), { tool: "prepare_checkout", args: {}, ok: true }];
+    expect(verifyFinalClaim({
+      text: "Checkout prepared.", cart: named([["bag-1", "Metro Backpack 20L", 1]]),
+      steps, knownProducts: known,
+    }).allowed).toBe(true);
+    expect(verifyFinalClaim({
+      text: "Checkout prepared.", cart: named([["bag-1", "Metro Backpack 20L", 2]]),
+      steps, knownProducts: known,
+    }).allowed).toBe(false);
+  });
+});

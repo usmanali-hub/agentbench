@@ -39,6 +39,7 @@ export class BrowserShopperError extends Error {
 
 interface StepLog {
   action: string; ok: boolean; category?: string; detail: string; retries: number;
+  sessionId?: string;
 }
 
 export class BrowserShopper {
@@ -51,9 +52,13 @@ export class BrowserShopper {
   #recorder: TraceRecorder;
   #artifactSeq = 0;
 
+  sessionId?: string;
   constructor(page: Page, baseUrl: string, opts: {
     failMode?: FailMode; artifactDir?: string; verifyTimeoutMs?: number; taskId?: string;
+    /** Owning backend session; stamped on every observation log entry. */
+    sessionId?: string;
   } = {}) {
+    this.sessionId = opts.sessionId;
     this.page = page;
     this.baseUrl = baseUrl.replace(/\/$/, "");
     this.failMode = opts.failMode;
@@ -78,7 +83,8 @@ export class BrowserShopper {
   }
 
   async #record(action: string, ok: boolean, detail: string, retries = 0, category?: string) {
-    this.log.push({ action, ok, detail, retries, ...(category ? { category } : {}) });
+    this.log.push({ action, ok, detail, retries, ...(category ? { category } : {}),
+      ...(this.sessionId ? { sessionId: this.sessionId } : {}) });
     this.#recorder.record({
       tool: action, args: {}, ok, retries,
       ...(ok ? { verification: detail } : {}),

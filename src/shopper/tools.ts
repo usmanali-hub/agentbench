@@ -19,17 +19,17 @@ export const TOOL_DEFS = {
   search_products: {
     description: "Search the catalog. Returns only real catalog products with price, rating, stock.",
     input: SearchInput, output: SearchOutput,
-    run: (svc, _s, i) => ({ ok: true as const, data: svc.search(i) }),
+    run: async (svc, s, i) => ({ ok: true as const, data: await svc.search(s, i) }),
   },
   get_product: {
     description: "Get one product by ID from the catalog.",
     input: GetProductInput, output: GetProductOutput,
-    run: (svc, _s, i) => ({ ok: true as const, data: svc.getProduct(i.productId) }),
+    run: async (svc, s, i) => ({ ok: true as const, data: await svc.getProduct(s, i.productId) }),
   },
   compare_products: {
     description: "Compare 2-5 products by catalog price and rating.",
     input: CompareInput, output: CompareOutput,
-    run: (svc, _s, i) => ({ ok: true as const, data: svc.compare(i.productIds) }),
+    run: async (svc, s, i) => ({ ok: true as const, data: await svc.compare(s, i.productIds) }),
   },
   add_to_cart: {
     description: "Add to cart. Success only after cart state is re-read and product ID + quantity verified.",
