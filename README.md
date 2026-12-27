@@ -1,6 +1,5 @@
 # agentbench
 
-[![tests](https://github.com/usmanali-hub/agentbench/actions/workflows/tests.yml/badge.svg)](https://github.com/usmanali-hub/agentbench/actions/workflows/tests.yml)
 ![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-blue)
 ![License MIT](https://img.shields.io/badge/license-MIT-green)
 ![Dependencies none](https://img.shields.io/badge/dependencies-none-brightgreen)
