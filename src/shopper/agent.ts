@@ -155,27 +155,40 @@ export function verifyFinalClaim(opts: {
     for (const s of opts.steps) harvest(s.result);
     const text = opts.text.toLowerCase();
     const mentionedIds: string[] = [];
+    const mentionPos: Array<{ id: string; pos: number }> = [];
     for (const [id, name] of known) {
-      const mentioned = text.includes(name.toLowerCase()) || text.includes(id.toLowerCase());
-      if (!mentioned) continue;
+      const positions = [text.indexOf(name.toLowerCase()), text.indexOf(id.toLowerCase())]
+        .filter((x) => x >= 0);
+      if (!positions.length) continue;
       mentionedIds.push(id);
+      for (const x of positions) mentionPos.push({ id, pos: x });
       // Named product must be net-added this run and every variant
       // of it exact in the final cart.
       if (netAddedForProduct(id) <= 0 || !exactFor(id))
         return { allowed: false, category: "hallucinated_success", verifiedAdd: false };
     }
-    // A claimed size ("size L", "size 10") must bind to a variant
-    // actually net-added this run and exact in the final cart:
-    // adding size M never verifies a size L claim.
-    const sizeClaim = /\bsize\s*[:#]?\s*([a-z0-9]+(?:\.[0-9]+)?)\b/i.exec(opts.text);
-    if (sizeClaim) {
-      const claimed = sizeClaim[1]!.toLowerCase();
-      const scope = mentionedIds.length ? mentionedIds : [...touchedProducts];
-      const bound = [...netAdded.entries()].some(([k, q]) =>
-        q > 0 && scope.includes(vPid(k)) &&
-        vSize(k).toLowerCase() === claimed && exactVariant(k));
-      if (!bound)
-        return { allowed: false, category: "hallucinated_success", verifiedAdd: false };
+    // EVERY claimed size must bind to a variant actually net-added
+    // this run and exact in the final cart: adding size M never
+    // verifies a size L claim, and claiming "size L and M" when only
+    // L was added fails. Each claim binds to the nearest product
+    // named before it (or the touched products when none is named).
+    const sizeTok = "(?:xxl|xl|xs|[sml]|\\d+(?:\\.\\d+)?)(?![a-z0-9])";
+    const sizeRe = new RegExp(
+      `\\bsizes?\\s*[:#]?\\s*(${sizeTok})(?:\\s*(?:and|,|&|/)\\s*(${sizeTok}))?`, "gi");
+    for (const m of opts.text.matchAll(sizeRe)) {
+      const before = mentionPos.filter((x) => x.pos < m.index)
+        .sort((a, b) => b.pos - a.pos)[0];
+      const scope = before ? [before.id]
+        : mentionedIds.length ? mentionedIds : [...touchedProducts];
+      for (const claimedRaw of [m[1], m[2]]) {
+        if (!claimedRaw) continue;
+        const claimed = claimedRaw.toLowerCase();
+        const bound = [...netAdded.entries()].some(([k, q]) =>
+          q > 0 && scope.includes(vPid(k)) &&
+          vSize(k).toLowerCase() === claimed && exactVariant(k));
+        if (!bound)
+          return { allowed: false, category: "hallucinated_success", verifiedAdd: false };
+      }
     }
   }
   if (claimsCheckout) {

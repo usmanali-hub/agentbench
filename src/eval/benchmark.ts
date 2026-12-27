@@ -42,6 +42,25 @@ export function scriptedMockModel(task: BenchTask) {
   });
 }
 
+
+/** Variant-aware cart identity: "productId|size" (plain id when no
+ *  size). Wrong size fails even when aggregate quantity matches.
+ *  Expected cart keys in the dataset use the same form. */
+export function cartVariantMap(items: Array<{ productId: string; size?: string; quantity: number }>) {
+  const cart: Record<string, number> = {};
+  for (const item of items) {
+    const key = item.size ? `${item.productId}|${item.size}` : item.productId;
+    cart[key] = (cart[key] ?? 0) + item.quantity;
+  }
+  return cart;
+}
+export function cartMatchesExpected(
+  items: Array<{ productId: string; size?: string; quantity: number }>,
+  expected: Record<string, number>) {
+  return JSON.stringify(Object.entries(cartVariantMap(items)).sort()) ===
+    JSON.stringify(Object.entries(expected).sort());
+}
+
 export async function runBenchmark(tasks: BenchTask[], agentVersion = "shopperos-0.2.0"): Promise<TaskResult[]> {
   const results: TaskResult[] = [];
   for (const task of tasks) {
@@ -51,10 +70,8 @@ export async function runBenchmark(tasks: BenchTask[], agentVersion = "shopperos
       expectedOutcome: task.expected.outcome,
       modelProvider: "mock", modelId: "scripted-mock (not a real model)",
     });
-    const cart: Record<string, number> = {};
-    for (const item of r.cart.items) cart[item.productId] = (cart[item.productId] ?? 0) + item.quantity;
-    const cartOk = JSON.stringify(Object.entries(cart).sort()) ===
-      JSON.stringify(Object.entries(task.expected.cart).sort());
+    const cart = cartVariantMap(r.cart.items);
+    const cartOk = cartMatchesExpected(r.cart.items, task.expected.cart);
     const outcomeOk = r.trace.actual_outcome === task.expected.outcome ||
       (task.expected.outcome === "needs_clarification" && r.trace.status === "needs_clarification");
     const failureOk = !task.expected.expectFailureCategory ||
@@ -95,10 +112,8 @@ export async function runBenchmarkRealModel(tasks: BenchTask[], env: NodeJS.Proc
       sessionId: `bench-real-${task.id}`, expectedOutcome: task.expected.outcome,
       modelProvider: provider, modelId,
     });
-    const cart: Record<string, number> = {};
-    for (const item of r.cart.items) cart[item.productId] = (cart[item.productId] ?? 0) + item.quantity;
-    const cartOk = JSON.stringify(Object.entries(cart).sort()) ===
-      JSON.stringify(Object.entries(task.expected.cart).sort());
+    const cart = cartVariantMap(r.cart.items);
+    const cartOk = cartMatchesExpected(r.cart.items, task.expected.cart);
     const outcomeOk = r.trace.actual_outcome === task.expected.outcome ||
       (task.expected.outcome === "needs_clarification" && r.trace.status === "needs_clarification");
     const selected = [...new Set(r.trace.steps.flatMap((x) => {
@@ -189,7 +204,7 @@ export function computeMetrics(results: TaskResult[], tasks: BenchTask[]) {
   const selectionTasks = results.filter((r) => byId.get(r.taskId)!.expected.acceptableProductIds.length);
   const selectionOk = selectionTasks.filter((r) => {
     const task = byId.get(r.taskId)!;
-    const cartIds = Object.keys(r.cart);
+    const cartIds = [...new Set(Object.keys(r.cart).map((k) => k.split("|")[0]!))];
     if (Object.keys(task.expected.cart).length && !cartIds.length) return false;
     const judged = Object.keys(task.expected.cart).length ? cartIds : r.selectedProductIds;
     return judged.length > 0 && judged.every((id) => task.expected.acceptableProductIds.includes(id));

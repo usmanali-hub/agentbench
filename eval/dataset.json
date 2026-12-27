@@ -118,7 +118,7 @@
      "shoe-run-1"
     ],
     "cart": {
-     "shoe-run-1": 1
+     "shoe-run-1|10": 1
     },
     "expectedTools": [
      "search_products",
@@ -383,7 +383,7 @@
      "shoe-run-3"
     ],
     "cart": {
-     "shoe-run-3": 1
+     "shoe-run-3|9": 1
     },
     "expectedTools": [
      "add_to_cart",
@@ -448,7 +448,7 @@
      "shoe-run-1"
     ],
     "cart": {
-     "shoe-run-1": 1
+     "shoe-run-1|10": 1
     },
     "expectedTools": [
      "add_to_cart",

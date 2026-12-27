@@ -70,13 +70,14 @@ export class ShopperService {
         if (seen.fingerprint !== fingerprint)
           throw new ShopperError("duplicate_operation",
             `Idempotency key ${idempotencyKey} already used for a different add`);
-        // Replay: verify state still holds the recorded quantity, do not re-add.
+        // Replay: verify state holds EXACTLY the recorded quantity
+        // (excessive or insufficient both fail), do not re-add.
         const now = await this.carts.get(sessionId);
         const qty = now.filter((i) => i.productId === productId && i.size === size)
           .reduce((sum, i) => sum + i.quantity, 0);
-        if (qty < seen.quantity)
+        if (qty !== seen.quantity)
           throw new ShopperError("verification_failed",
-            `Idempotent replay but cart qty ${qty} < recorded ${seen.quantity}`, true);
+            `Idempotent replay but cart qty ${qty} !== recorded ${seen.quantity}`, true);
         return { cart: toCart(now), verified: true,
           verification: `idempotent replay, cart re-read: ${productId} qty ${qty}, no double-add` };
       }

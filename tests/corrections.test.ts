@@ -2,7 +2,8 @@ import { describe, expect, it } from "vitest";
 import { MockLanguageModelV4 } from "ai/test";
 import { runShopperAgent, boundHistory, verifyFinalClaim } from "../src/shopper/agent.ts";
 import { resolveProvider, estimateCostUsd, ProviderConfigError } from "../src/shopper/provider.ts";
-import { computeMetrics, type BenchTask, type TaskResult } from "../src/eval/benchmark.ts";
+import { computeMetrics, runBenchmark, cartMatchesExpected, type BenchTask, type TaskResult } from "../src/eval/benchmark.ts";
+import { ShopperService } from "../src/shopper/service.ts";
 import {
   issueSessionCookie, sessionFromCookie, checkRateLimit, checkModelBudget,
   resetRateLimitsForTests,
@@ -432,5 +433,100 @@ describe("final cart variant (product + size) verification (6 regression cases)"
       text: "Checkout prepared.", cart: sized([["shoe-1", "M", 1]]),
       steps: [addS("L"), co], knownProducts: known,
     }).allowed).toBe(false);
+  });
+});
+
+describe("audit fixes: service idempotency exact, multi-size claims, variant eval", () => {
+  it("service replay: exact ok no second add, excessive and insufficient fail", async () => {
+    const svc = new ShopperService();
+    await svc.addToCart("s1", "bag-1", 1, undefined, "k1");
+    const replay = await svc.addToCart("s1", "bag-1", 1, undefined, "k1");
+    expect(replay.verification).toMatch(/idempotent replay/);
+    expect(replay.cart.items[0]!.quantity).toBe(1); // no second add
+    // Excessive: another key raises qty to 2, replaying k1 must fail.
+    await svc.addToCart("s1", "bag-1", 1, undefined, "k2");
+    await expect(svc.addToCart("s1", "bag-1", 1, undefined, "k1"))
+      .rejects.toMatchObject({ category: "verification_failed" });
+    // Insufficient: cart cleared after recorded add, replay must fail.
+    const svc2 = new ShopperService();
+    await svc2.addToCart("s2", "bag-1", 2, undefined, "k1");
+    await svc2.removeFromCart("s2", "bag-1");
+    await expect(svc2.addToCart("s2", "bag-1", 2, undefined, "k1"))
+      .rejects.toMatchObject({ category: "verification_failed" });
+  });
+
+  const sizedCart = (items: Array<[string, string, string | undefined, number]>): Cart => ({
+    items: items.map(([productId, name, size, quantity]) => ({
+      productId, name, quantity, unitPriceUsd: 10, ...(size ? { size } : {}),
+    })),
+    subtotalUsd: 10, itemCount: items.length,
+  });
+  const addV = (productId: string, size: string) =>
+    ({ tool: "add_to_cart", args: { productId, quantity: 1, size }, ok: true });
+  const known2 = [
+    { id: "shoe-1", name: "Trail Shoe" },
+    { id: "jacket-1", name: "Rain Jacket" },
+  ];
+
+  it("claiming L and M when only L added rejected; both added allowed", () => {
+    const text = "Added Trail Shoe size L and M to your cart.";
+    expect(verifyFinalClaim({
+      text, cart: sizedCart([["shoe-1", "Trail Shoe", "L", 1]]),
+      steps: [addV("shoe-1", "L")], knownProducts: known2,
+    }).allowed).toBe(false);
+    expect(verifyFinalClaim({
+      text: "Added Trail Shoe size L and size M to your cart.",
+      cart: sizedCart([["shoe-1", "Trail Shoe", "L", 1]]),
+      steps: [addV("shoe-1", "L")], knownProducts: known2,
+    }).allowed).toBe(false);
+    expect(verifyFinalClaim({
+      text, cart: sizedCart([["shoe-1", "Trail Shoe", "L", 1], ["shoe-1", "Trail Shoe", "M", 1]]),
+      steps: [addV("shoe-1", "L"), addV("shoe-1", "M")], knownProducts: known2,
+    }).allowed).toBe(true);
+  });
+
+  it("multiple products: each size claim binds to its own product", () => {
+    const steps = [addV("shoe-1", "10"), addV("jacket-1", "L")];
+    const cart = sizedCart([
+      ["shoe-1", "Trail Shoe", "10", 1], ["jacket-1", "Rain Jacket", "L", 1],
+    ]);
+    expect(verifyFinalClaim({
+      text: "Added Trail Shoe size 10 and Rain Jacket size L to your cart.",
+      cart, steps, knownProducts: known2,
+    }).allowed).toBe(true);
+    // Sizes swapped between products in the claim: rejected.
+    expect(verifyFinalClaim({
+      text: "Added Trail Shoe size L and Rain Jacket size 10 to your cart.",
+      cart, steps, knownProducts: known2,
+    }).allowed).toBe(false);
+    // Second product claimed in a size never added: rejected.
+    expect(verifyFinalClaim({
+      text: "Added Trail Shoe size 10 and Rain Jacket size M to your cart.",
+      cart, steps, knownProducts: known2,
+    }).allowed).toBe(false);
+  });
+
+  it("variant-aware eval: wrong size fails task despite matching aggregate", async () => {
+    expect(cartMatchesExpected(
+      [{ productId: "shoe-run-1", size: "9", quantity: 1 }],
+      { "shoe-run-1|10": 1 })).toBe(false);
+    expect(cartMatchesExpected(
+      [{ productId: "shoe-run-1", size: "10", quantity: 1 }],
+      { "shoe-run-1|10": 1 })).toBe(true);
+    const task: BenchTask = {
+      id: "wrong-size-1", category: "selection",
+      request: "add running shoes size 10",
+      script: [
+        { tool: "add_to_cart", input: { productId: "shoe-run-1", quantity: 1, size: "9" } },
+        { text: "Added Velocity Runner size 9. Verified." },
+      ],
+      expected: {
+        cart: { "shoe-run-1|10": 1 }, acceptableProductIds: ["shoe-run-1"],
+        expectedTools: ["add_to_cart"], optimalSteps: 1, outcome: "cart:shoe-run-1x1",
+      },
+    };
+    const [r] = await runBenchmark([task]);
+    expect(r!.cart).toEqual({ "shoe-run-1|9": 1 });
+    expect(r!.success).toBe(false);
   });
 });
