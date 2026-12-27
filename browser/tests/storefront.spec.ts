@@ -109,3 +109,12 @@ test("failure artifacts: screenshot + log written on unavailable", async ({ page
   expect(files.some((f) => f.endsWith(".png"))).toBe(true);
   expect(files.some((f) => f.endsWith(".log.json"))).toBe(true);
 });
+
+test("browser disconnect: closed page classified, no success claim", async ({ page }) => {
+  const s = shopper(page);
+  await s.login();
+  await page.close();
+  const err = await s.addToCart("bag-1").catch((e) => e);
+  expect(err).toBeInstanceOf(BrowserShopperError);
+  expect(err.category).toBe("browser_disconnected");
+});

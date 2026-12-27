@@ -251,3 +251,46 @@ claim. Evaluation depth is Phase 4.
 Fixed benchmark `eval/dataset.json` (shopper-benchmark-v1, 16 tasks: discovery, filtering, comparison, selection, cart, multi-step, recovery, unavailable, clarification). `npm run eval` executes actual ShopperOS runs (scripted mock model, labelled mock in traces; tools/catalog/cart verification real), writes traces to `eval/results/traces.jsonl` and report to `eval/results/report.md`. Metrics: task success with Wilson 95% CI, product selection, tool accuracy, argument validity, cart verification, recovery, unnecessary/repeated calls, p50/p95 latency, cost (mock = $0, real-model cost not measured). `eval/baseline.json` + comparison with CI-overlap honesty: no significance claimed on small samples. `npm run eval:ci` enforces `eval/thresholds.json` hard thresholds, latency as warning.
 
 Security note (2026-12-28): fresh-clone execution-risk check reviewed. Root package has no lifecycle scripts; only lockfile install script is optional darwin-only fsevents. No child_process in src/browser/examples/tests. Env keys read only in provider.ts/mcp-server.ts. Local runs used `npm ci --ignore-scripts` with API keys unset. Remaining risk: dependency supply chain (mitigated by lockfile integrity + ignore-scripts), real-model runs send prompts to provider when keys configured.
+
+## ShopperOS Phase 5: reliability
+
+Root causes from Phase 4 traces: all failures were permanent
+(product_unavailable x2, missing_size, product_not_found) and the
+`retryable` flag was never acted on; identical mutating calls were
+allowed twice (duplicate add could double-add); model/API failure
+crashed the agent; no tool timeout or idempotency.
+
+Implemented (`src/shopper/reliability.ts`): failure classification
+(transient vs permanent), bounded retries (max 3) with capped
+exponential backoff, tool timeouts (`tool_timeout`), loop guard
+(identical reads max 2, identical mutation after success blocked as
+`duplicate_operation`), safe fallback stating verified cart truth.
+`add_to_cart` accepts an idempotency key (auto-generated per logical
+call in reliable execution, reused across retries): replay returns
+the verified cart without double-adding; same key with a different
+payload is rejected. Mutations are never blind-retried: retry needs
+idempotency or a cart state check proving the effect did not already
+happen. Model failure mid-task reports `partial:cart:...`, never
+success. Browser disconnect is classified `browser_disconnected`
+with no success claim. Agent and MCP both run through
+`executeToolReliable`; trace steps record retry counts.
+
+Tests: `tests/reliability.test.ts` (16 tests: classification,
+backoff, recovery exhaustion, blind-retry refusal, state-check stop,
+idempotent replay, duplicate rejection, transient recovery exactly
+once, invalid ID no-retry, delayed tool timeout, loop guard,
+duplicate add blocked, model failure fallback, partial completion,
+hallucinated success, browser disconnect classification) plus a
+Playwright disconnect spec. Session expiry, popup, wrong quantity,
+unexpected navigation, delayed response and cart timeout recovery
+remain covered by the Phase 3 browser specs.
+
+Benchmark before/after (same dataset, baseline preserved): success
+16/16 both, delta 0.0pp, Wilson 95% CI 80.6-100% both, recovery
+100% (n=2) both, tool accuracy 84% both, cart verification 80%
+both, cost $0 mock both. No improvement claimed: sample too small,
+CIs overlap. Reliability gains are in failure paths the benchmark
+does not exercise, proven by the reliability tests above, not by
+benchmark delta. Limits: fixture catalog/storefront, in-memory
+idempotency store (per process), scripted mock model, real-model
+latency/cost not measured.

@@ -33,6 +33,7 @@ function toCart(items: CartItem[]): Cart {
  */
 export class ShopperService {
   catalog: Catalog; carts: CartRepository;
+  #idempotency = new Map<string, { fingerprint: string; productId: string; size?: string; quantity: number }>();
   constructor(catalog = new Catalog(), carts: CartRepository = new InMemoryCartRepository()) {
     this.catalog = catalog; this.carts = carts;
   }
@@ -54,13 +55,31 @@ export class ShopperService {
   async getCart(sessionId: string) {
     return { cart: toCart(await this.carts.get(sessionId)), verified: true, verification: "cart re-read from repository" };
   }
-  async addToCart(sessionId: string, productId: string, quantity: number, size?: string) {
+  async addToCart(sessionId: string, productId: string, quantity: number, size?: string, idempotencyKey?: string) {
     const { product } = this.getProduct(productId);
     if (product.stock <= 0) throw new ShopperError("product_unavailable", `${product.name} is out of stock`);
     if (quantity > product.stock) throw new ShopperError("insufficient_stock", `Only ${product.stock} in stock`);
     if (product.sizes.length && !size) throw new ShopperError("missing_size", `${product.name} needs a size: ${product.sizes.join(", ")}`);
     if (size && product.sizes.length && !product.sizes.includes(size))
       throw new ShopperError("invalid_size", `Size ${size} not available for ${product.name}`);
+    if (idempotencyKey) {
+      const seen = this.#idempotency.get(`${sessionId}:${idempotencyKey}`);
+      const fingerprint = `${productId}|${quantity}|${size ?? ""}`;
+      if (seen) {
+        if (seen.fingerprint !== fingerprint)
+          throw new ShopperError("duplicate_operation",
+            `Idempotency key ${idempotencyKey} already used for a different add`);
+        // Replay: verify state still holds the recorded quantity, do not re-add.
+        const now = await this.carts.get(sessionId);
+        const qty = now.filter((i) => i.productId === productId && i.size === size)
+          .reduce((sum, i) => sum + i.quantity, 0);
+        if (qty < seen.quantity)
+          throw new ShopperError("verification_failed",
+            `Idempotent replay but cart qty ${qty} < recorded ${seen.quantity}`, true);
+        return { cart: toCart(now), verified: true,
+          verification: `idempotent replay, cart re-read: ${productId} qty ${qty}, no double-add` };
+      }
+    }
     const before = await this.carts.get(sessionId);
     const priorQty = before.filter((i) => i.productId === productId && i.size === size)
       .reduce((s, i) => s + i.quantity, 0);
@@ -77,6 +96,11 @@ export class ShopperService {
       throw new ShopperError("verification_failed",
         `Cart verification failed for ${productId}: expected qty ${priorQty + quantity}, found ${verifiedQty}`, true);
     }
+    if (idempotencyKey)
+      this.#idempotency.set(`${sessionId}:${idempotencyKey}`, {
+        fingerprint: `${productId}|${quantity}|${size ?? ""}`,
+        productId, ...(size ? { size } : {}), quantity: verifiedQty,
+      });
     return { cart: toCart(after), verified: true, verification: `cart re-read: ${productId} qty ${verifiedQty}` };
   }
   async removeFromCart(sessionId: string, productId: string) {

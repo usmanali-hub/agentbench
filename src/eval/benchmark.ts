@@ -39,7 +39,7 @@ export function scriptedMockModel(task: BenchTask) {
   });
 }
 
-export async function runBenchmark(tasks: BenchTask[], agentVersion = "shopperos-0.1.0"): Promise<TaskResult[]> {
+export async function runBenchmark(tasks: BenchTask[], agentVersion = "shopperos-0.2.0"): Promise<TaskResult[]> {
   const results: TaskResult[] = [];
   for (const task of tasks) {
     const r = await runShopperAgent({

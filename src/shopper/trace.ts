@@ -45,7 +45,7 @@ export class TraceRecorder {
     return {
       schema_version: 2,
       task_id: this.taskId, task: this.task,
-      agent_version: "shopperos-0.1.0", prompt_version: "shopper-prompt-v1",
+      agent_version: "shopperos-0.2.0", prompt_version: "shopper-prompt-v1",
       model_provider: this.modelProvider, model: this.model,
       steps: this.steps,
       expected_outcome: opts.expectedOutcome, actual_outcome: opts.actualOutcome,

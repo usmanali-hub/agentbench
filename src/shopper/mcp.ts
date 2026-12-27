@@ -12,7 +12,7 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { ShopperService } from "./service.ts";
-import { TOOL_DEFS, executeTool, type ToolName } from "./tools.ts";
+import { TOOL_DEFS, executeToolReliable, type ToolName } from "./tools.ts";
 import {
   CartData, CheckoutData, CompareData, GetProductData, SearchData,
   ToolErrorOutput,
@@ -72,7 +72,8 @@ export function createShopperMcpServer(opts: McpOptions = {}): McpServer {
         const recorder = new TraceRecorder(
           `mcp-${++callSeq}`, `mcp:${name}`, "mcp", "shopperos-mcp",
         );
-        const out = (await executeTool(svc, sessionId, name, args ?? {})) as {
+        const reliable = await executeToolReliable(svc, sessionId, name, args ?? {});
+        const out = reliable.result as {
           ok: boolean;
           data?: { verified?: boolean; verification?: string; cart?: { items: Array<{ productId: string; quantity: number }> } };
           error?: { category: string; message: string; retryable: boolean };
@@ -87,7 +88,7 @@ export function createShopperMcpServer(opts: McpOptions = {}): McpServer {
           ok: out.ok,
           ...(out.data?.verification ? { verification: out.data.verification } : {}),
           ...(out.error ? { failureCategory: out.error.category } : {}),
-          retries: 0,
+          retries: reliable.attempts - 1,
           startedAt: new Date(started).toISOString(),
           durationMs: Date.now() - started,
         });

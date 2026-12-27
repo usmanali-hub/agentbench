@@ -46,6 +46,8 @@ export const AddToCartInput = z.object({
   productId: z.string().min(1),
   quantity: z.number().int().min(1).max(10).default(1),
   size: z.string().max(20).optional(),
+  // Retry safety: same key + same payload replays verified result, never double-adds.
+  idempotencyKey: z.string().min(1).max(128).optional(),
 });
 export const GetCartInput = z.object({});
 export const RemoveFromCartInput = z.object({ productId: z.string().min(1) });

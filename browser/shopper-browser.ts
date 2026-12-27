@@ -18,6 +18,13 @@ import type { FailMode } from "./storefront.ts";
 export interface BrowserCartItem { productId: string; quantity: number }
 export interface BrowserProduct { id: string; name: string; priceUsd: number }
 
+export function classifyBrowserError(e: unknown): string {
+  const m = e instanceof Error ? e.message : String(e);
+  if (/closed|disconnected|target page|browser has been closed/i.test(m)) return "browser_disconnected";
+  if (/timeout/i.test(m)) return "cart_timeout";
+  return "tool_error";
+}
+
 export class BrowserShopperError extends Error {
   category: string;
   constructor(category: string, message: string) {
@@ -51,6 +58,12 @@ export class BrowserShopper {
       opts.taskId ?? `browser-${Date.now()}`, "browser shopping task",
       "playwright", "fixture-storefront",
     );
+  }
+
+  assertConnected(): void {
+    if (this.page.isClosed())
+      throw new BrowserShopperError("browser_disconnected",
+        "Browser page closed/disconnected; state unknown, not claiming success");
   }
 
   #url(path: string): string {
@@ -92,6 +105,7 @@ export class BrowserShopper {
   }
 
   async login(username = "user-1"): Promise<void> {
+    this.assertConnected();
     await this.page.goto(this.#url("/login"));
     await this.dismissPopup();
     await this.page.getByLabel("Username").fill(username);
@@ -107,6 +121,7 @@ export class BrowserShopper {
   }
 
   async search(query: string): Promise<BrowserProduct[]> {
+    this.assertConnected();
     await this.page.goto(this.#url(`/?q=${encodeURIComponent(query)}`));
     await this.dismissPopup();
     const cards = this.page.getByTestId("product");
@@ -137,6 +152,7 @@ export class BrowserShopper {
   }
 
   async getCart(): Promise<BrowserCartItem[]> {
+    this.assertConnected();
     await this.page.goto(this.#url("/cart"));
     await this.dismissPopup();
     return this.#readCartDom();
@@ -169,6 +185,7 @@ export class BrowserShopper {
    */
   async addToCart(productId: string, opts: { quantity?: number; size?: string } = {}):
     Promise<{ cart: BrowserCartItem[]; verified: true; verification: string; retries: number }> {
+    this.assertConnected();
     const quantity = opts.quantity ?? 1;
     const before = await this.getCart();
     const expected = this.#qtyOf(before, productId) + quantity;
