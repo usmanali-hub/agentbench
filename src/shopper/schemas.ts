@@ -61,44 +61,28 @@ export const ToolErrorOutput = z.object({
     retryable: z.boolean(),
   }),
 });
-export const SearchOutput = z.union([
-  ok(z.object({ products: z.array(ProductSchema) })),
-  ToolErrorOutput,
-]);
-export const GetProductOutput = z.union([
-  ok(z.object({ product: ProductSchema })),
-  ToolErrorOutput,
-]);
-export const CompareOutput = z.union([
-  ok(
-    z.object({
-      products: z.array(ProductSchema),
-      cheapestId: z.string(),
-      highestRatedId: z.string(),
-    }),
-  ),
-  ToolErrorOutput,
-]);
-export const CartOutput = z.union([
-  ok(
-    z.object({
-      cart: CartSchema,
-      verified: z.boolean(),
-      verification: z.string(),
-    }),
-  ),
-  ToolErrorOutput,
-]);
-export const CheckoutOutput = z.union([
-  ok(
-    z.object({
-      cart: CartSchema,
-      status: z.literal("approval_required"),
-      message: z.string(),
-    }),
-  ),
-  ToolErrorOutput,
-]);
+export const SearchData = z.object({ products: z.array(ProductSchema) });
+export const GetProductData = z.object({ product: ProductSchema });
+export const CompareData = z.object({
+  products: z.array(ProductSchema),
+  cheapestId: z.string(),
+  highestRatedId: z.string(),
+});
+export const CartData = z.object({
+  cart: CartSchema,
+  verified: z.boolean(),
+  verification: z.string(),
+});
+export const CheckoutData = z.object({
+  cart: CartSchema,
+  status: z.literal("approval_required"),
+  message: z.string(),
+});
+export const SearchOutput = z.union([ok(SearchData), ToolErrorOutput]);
+export const GetProductOutput = z.union([ok(GetProductData), ToolErrorOutput]);
+export const CompareOutput = z.union([ok(CompareData), ToolErrorOutput]);
+export const CartOutput = z.union([ok(CartData), ToolErrorOutput]);
+export const CheckoutOutput = z.union([ok(CheckoutData), ToolErrorOutput]);
 
 export class ShopperError extends Error {
   category: string; retryable: boolean;

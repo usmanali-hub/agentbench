@@ -205,3 +205,43 @@ Trace v2 (`src/shopper/trace.ts`) is a superset of the agentbench JSONL format: 
 Architecture: `src/shopper/catalog.ts` fixture catalog, `service.ts` service layer (MCP/Playwright reuse it in Phase 3), `tools.ts` one tool registry + validation, `agent.ts` AI SDK tool loop + guards, `provider.ts` env-configured Anthropic/OpenAI, `trace.ts` trace v2.
 
 Limits Phase 2: fixture catalog, in-memory cart (no Postgres yet), no MCP server, no browser storefront, no frontend, no real payment. Those are Phases 3-6.
+
+## ShopperOS Phase 3: MCP + Playwright storefront
+
+**MCP server** (official TypeScript SDK, stdio) exposes the same 7 tools
+through the exact same service layer as the AI SDK agent — one
+implementation, two surfaces. Strict Zod input/output schemas declared to
+clients, structured `isError` category errors, annotations
+(read-only/destructive hints), and an AgentBench trace-v2 record per call.
+
+```bash
+npm run mcp                 # stdio MCP server (logs to stderr)
+SHOPPER_TRACE_FILE=trace.jsonl npm run mcp
+npm run agentbench -- score trace.jsonl
+```
+
+**Playwright storefront**: `browser/storefront.ts` is a real local HTTP
+store (cookie session, server-side cart, idempotent add) seeded from the
+fixture catalog. `browser/shopper-browser.ts` drives it with Playwright:
+search, product detail, add-to-cart, cart verification by product ID +
+quantity from the cart page DOM, session persistence via `storageState`,
+popup handling, unexpected-navigation detection, screenshot + JSON log
+artifacts on failure. Checkout stops before payment.
+
+Failure modes are injected by the fixture (`?fail=popup|unavailable|
+cart-timeout|delayed|wrong-qty|session-expired|unexpected-nav`) and the
+worker must detect and recover: dismiss popup, re-login and re-read cart
+before retrying, correct wrong quantity via the cart page, poll cart
+state on timeout instead of blind re-adding. Success is only ever
+verified browser state. This is a local fixture, not production testing
+on live ecommerce sites.
+
+```bash
+npm run storefront          # http://127.0.0.1:4173 (PORT env to change)
+npm run test:shopper        # Vitest: agent + MCP + storefront HTTP
+npx playwright install chromium && npm run test:browser
+```
+
+Limits Phase 3: fixture catalog/storefront, in-memory carts, one MCP cart
+session per server process, no frontend, no real payment, no live-store
+claim. Evaluation depth is Phase 4.

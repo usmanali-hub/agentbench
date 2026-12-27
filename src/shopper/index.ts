@@ -5,3 +5,4 @@ export { runShopperAgent, needsClarification, SYSTEM_PROMPT, type AgentResult } 
 export { modelFromEnv } from "./provider.ts";
 export { TraceRecorder, traceToJsonl, type ShopperTrace, type TraceStep } from "./trace.ts";
 export * from "./schemas.ts";
+export { createShopperMcpServer, type McpOptions } from "./mcp.ts";

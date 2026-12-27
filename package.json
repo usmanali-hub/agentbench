@@ -1,7 +1,8 @@
 {
   "author": "Usman Ali",
   "bin": {
-    "agentbench": "src/cli.ts"
+    "agentbench": "src/cli.ts",
+    "shopperos-mcp": "src/mcp-server.ts"
   },
   "description": "ShopperOS shopping agent + agentbench evaluation: verified cart state, drift detection",
   "devDependencies": {
@@ -28,16 +29,19 @@
     "test": "node --test tests/traces.test.ts tests/metrics.test.ts tests/drift.test.ts tests/cli.test.ts",
     "test:browser": "playwright test",
     "typecheck": "tsc --noEmit",
-    "test:shopper": "vitest run tests/shopper.test.ts",
+    "test:shopper": "vitest run tests/shopper.test.ts tests/mcp.test.ts tests/storefront.test.ts",
     "test:all": "npm test && npm run test:shopper",
-    "lint": "eslint src tests examples",
-    "shopper-demo": "node examples/shopper-demo.ts"
+    "lint": "eslint src tests examples browser",
+    "shopper-demo": "node examples/shopper-demo.ts",
+    "mcp": "node src/mcp-server.ts",
+    "storefront": "node browser/storefront.ts"
   },
   "type": "module",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "dependencies": {
     "@ai-sdk/anthropic": "^4.0.129",
     "@ai-sdk/openai": "^4.0.145",
+    "@modelcontextprotocol/sdk": "^1.32.3",
     "ai": "^7.1.21",
     "zod": "^4.6.7"
   }
