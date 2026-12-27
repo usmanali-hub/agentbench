@@ -1,6 +1,6 @@
 # Real failure-case format
 
-Sample traces in this repo are **synthetic** (seeds 42/43). This file shows the
+Sample traces in this repo are **synthetic**, a fixed bundled snapshot. This file shows the
 format for turning one real production failure into a regression case. The
 example below is illustrative, written by hand — it is not a real user trace.
 
@@ -22,7 +22,7 @@ example below is illustrative, written by hand — it is not a real user trace.
 2. Keep tool names, argument shape, and the expected tool/args — that is the test.
 3. Keep a side note per case, one line: what broke, in plain words. (Example: retrieval returned an old policy doc; agent answered instead of escalating.)
 4. Add the line to your regression JSONL and rerun:
-   `python -m agentbench drift baseline.jsonl regression.jsonl --fail-on-drift`
+   `npm run agentbench -- drift baseline.jsonl regression.jsonl --fail-on-drift`
 5. A case only leaves the set when the product behaviour it tests is removed.
 
 Every production bug becomes one line. The set grows where the agent breaks.

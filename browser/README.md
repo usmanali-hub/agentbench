@@ -13,9 +13,9 @@ store, no real account, no network. The fixture simulates the three
 failure shapes; the checks are the real part.
 
 ```bash
-pip install -r browser/requirements.txt
-playwright install chromium
-python -m pytest browser/tests -q   # 5 Playwright tests, local fixture, no network
+npm install
+npx playwright install chromium
+npm run test:browser   # 5 Playwright tests, local fixture, no network
 ```
 
 ## What it checks
@@ -28,7 +28,7 @@ python -m pytest browser/tests -q   # 5 Playwright tests, local fixture, no netw
 
 ## Design decisions
 
-- **Role-based locators** (`get_by_role`), not CSS paths. Layout changes
+- **Role-based locators** (`getByRole`), not CSS paths. Layout changes
   break selectors; accessible names survive redesigns.
 - **Verify after every step.** A click is a claim. The state check after
   it is the proof. No blind retries.

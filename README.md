@@ -1,12 +1,13 @@
 # agentbench
 
-![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-blue)
+![TypeScript](https://img.shields.io/badge/typescript-5.x-blue)
+![Node 22.18+](https://img.shields.io/badge/node-22.18%2B-green)
 ![License MIT](https://img.shields.io/badge/license-MIT-green)
-![Dependencies none](https://img.shields.io/badge/dependencies-none-brightgreen)
+![Runtime dependencies none](https://img.shields.io/badge/runtime%20dependencies-none-brightgreen)
 
-**Score agent runs, catch drift before users do.**
+**Score agent runs, catch drift before users do. TypeScript, Node, no runtime dependencies.**
 
-**Demo page:** `docs/index.html` — static page, synthetic sample numbers, slider shows the drift threshold. Open the file in a browser, or enable GitHub Pages (Settings → Pages → main /docs) to serve it.
+**Live demo:** https://usmanali-hub.github.io/agentbench/ — static page, synthetic sample numbers, slider shows the drift threshold.
 
 Demo testing hides regressions. An agent can sound right while tool calls, cost, and latency get worse. agentbench reads run traces from JSONL, scores them, and compares a new set against a baseline. It answers: how often does the agent succeed, how does it fail, and did the latest change make it worse.
 
@@ -15,7 +16,7 @@ Demo testing hides regressions. An agent can sound right while tool calls, cost,
 ```bash
 git clone https://github.com/usmanali-hub/agentbench
 cd agentbench
-python -m agentbench drift examples/baseline.jsonl examples/drifted.jsonl
+npm run agentbench -- drift examples/baseline.jsonl examples/drifted.jsonl
 ```
 
 Real output:
@@ -23,10 +24,36 @@ Real output:
 ```text
 drift verdict: DRIFT
 
-baseline: 40 runs, success 97.5%, tool accuracy 100.0%, p95 3081 ms
-new:      40 runs, success 72.5%, tool accuracy 94.7%,  p95 6573 ms
+baseline
+--------
+runs                  40
+successes             39
+task success rate     97.5%
+tool-call accuracy    100.0%  (95/95 judged steps)
+step efficiency       0.940  (mean steps 2.58)
+latency p50 / p95     2186 ms / 3081 ms
+total cost            $0.5836  (48642 tokens)
+cost per success      $0.0150
+failure modes:
+  wrong_answer   1  (2.5% of runs)
 
-failure modes (new): timeout 2, loop 3, wrong_tool 3, bad_args 2, wrong_answer 1
+new
+---
+runs                  40
+successes             29
+task success rate     72.5%
+tool-call accuracy    94.7%  (90/95 judged steps)
+step efficiency       0.910  (mean steps 2.75)
+latency p50 / p95     3111 ms / 6573 ms
+total cost            $0.5956  (49637 tokens)
+cost per success      $0.0205
+failure modes:
+  timeout        2  (5.0% of runs)
+  loop           3  (7.5% of runs)
+  wrong_tool     3  (7.5% of runs)
+  bad_args       2  (5.0% of runs)
+  wrong_answer   1  (2.5% of runs)
+
 drift reasons:
   - success rate dropped 25.0% (97.5% -> 72.5%), over the 5% threshold
 warnings:
@@ -39,14 +66,14 @@ warnings:
 
 ```text
 JSONL traces
-  -> traces.py   parse + validate, bad lines named and skipped
-  -> metrics.py  success, tool accuracy, efficiency, latency, cost
-  -> drift.py    failure classification + baseline comparison
-  -> report.py   text / JSON / Markdown
-  -> cli.py      score | drift | report, --fail-on-drift gates CI
+  -> src/traces.ts   parse + validate, bad lines named and skipped
+  -> src/metrics.ts  success, tool accuracy, efficiency, latency, cost
+  -> src/drift.ts    failure classification + baseline comparison
+  -> src/report.ts   text / JSON / Markdown
+  -> src/cli.ts      score | drift | report, --fail-on-drift gates CI
 ```
 
-Standard library only. No framework, no API key, runs in locked-down CI.
+TypeScript on Node 22.18+, which runs the `.ts` sources directly. No runtime dependencies, no framework, no API key, runs in locked-down CI. `npm run typecheck` runs `tsc --noEmit` (dev dependencies only).
 
 ## What it does
 
@@ -57,27 +84,31 @@ Standard library only. No framework, no API key, runs in locked-down CI.
 
 ## Quickstart
 
-No dependencies beyond Python 3.11+. From the repo root:
+Node 22.18 or newer. From the repo root, no install needed for the CLI or tests:
 
 ```bash
 # Score one run file
-python -m agentbench score examples/baseline.jsonl
+npm run agentbench -- score examples/baseline.jsonl
 
 # Compare a new set against a baseline
-python -m agentbench drift examples/baseline.jsonl examples/drifted.jsonl
+npm run agentbench -- drift examples/baseline.jsonl examples/drifted.jsonl
 
 # Write a Markdown report
-python -m agentbench report examples/drifted.jsonl --out report.md
+npm run agentbench -- report examples/drifted.jsonl --out report.md
 
 # Machine-readable output, and a CI gate
-python -m agentbench score examples/baseline.jsonl --json
-python -m agentbench drift examples/baseline.jsonl examples/drifted.jsonl --fail-on-drift
+npm run agentbench -- score examples/baseline.jsonl --json
+npm run agentbench -- drift examples/baseline.jsonl examples/drifted.jsonl --fail-on-drift
+
+# Tests and typecheck (typecheck needs dev dependencies: npm install)
+npm test
+npm run typecheck
 ```
 
-Regenerate the sample data (deterministic, seeds 42 and 43):
+Generate new synthetic sample data (deterministic seeds 42 and 43; regenerated sets differ from the bundled snapshot):
 
 ```bash
-python examples/generate_samples.py
+npm run generate-samples -- --out-dir /tmp/agentbench-samples
 ```
 
 ## Trace format
@@ -125,18 +156,16 @@ Drift verdict on baseline vs drifted: **DRIFT** — success rate dropped 25.0 po
 - **Nearest-rank percentiles** for p50/p95: simple, deterministic, and honest on small samples where interpolation invents precision.
 - **Thresholds are absolute percentage points, not relative.** A drop from 97.5% to 92.5% and a drop from 60% to 55% both matter the same way to users. Both thresholds are CLI flags (`--success-drop`, `--mode-shift`).
 - **Warnings do not flip the verdict.** Cost and latency regressions matter, but conflating them with quality drift makes the gate noisy. They are reported next to the verdict instead.
-- **Standard library only.** The tool runs anywhere Python does, including locked-down CI. pytest is the only dev dependency.
+- **No runtime dependencies.** The tool runs anywhere Node 22.18+ does, including locked-down CI. TypeScript and Playwright are dev dependencies only.
 - **Bad lines never crash a score run.** Real trace files have partial writes. Errors are counted and named by line; valid runs still score.
 
 ## Browser flow checks (`browser/`)
 
-Playwright checks against a local fixture shop: popup dismissal, session
-state, cart verification, checkout stops before payment. Local fixture
-only, no real store. See `browser/README.md`.
+Playwright checks in TypeScript against a local fixture shop: popup dismissal, session state, cart verification, checkout stops before payment. Local fixture only, no real store. See `browser/README.md`.
 
 ## Limits
 
-- The bundled sample data is **synthetic**, generated by `examples/generate_samples.py` with fixed seeds. The numbers above prove the tool works; they say nothing about any real agent.
+- The bundled sample data is **synthetic**, a fixed snapshot. The numbers above prove the tool works; they say nothing about any real agent. `examples/generate-samples.ts` makes new synthetic sets with its own seeded PRNG, so regenerated samples differ from the bundled snapshot.
 - Success is exact string match on `expected_outcome` vs `actual_outcome`. Fuzzy or LLM-judged outcomes need a judge upstream that writes the verdict into the trace.
 - Tool-call accuracy needs expected tools/args in the trace. Without them the metric reports `n/a` rather than guessing.
 - Loop detection only catches consecutive repeats of identical tool+args. Slower cycles (A→B→A→B) are not flagged yet.
@@ -145,7 +174,7 @@ only, no real store. See `browser/README.md`.
 ## Tests
 
 ```bash
-python -m pytest
+npm test
 ```
 
 31 tests cover metrics math, percentile edges, failure classification priority, drift verdicts (drift, no-drift, mode-shift-only, warning-only), malformed input handling, and CLI exit codes. All pass.
