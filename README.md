@@ -6,7 +6,7 @@
 
 **Score agent runs, catch drift before users do.**
 
-**Live demo:** https://usmanali-hub.github.io/agentbench/ (static page, synthetic sample numbers, slider shows the drift threshold)
+**Demo page:** `docs/index.html` — static page, synthetic sample numbers, slider shows the drift threshold. Open the file in a browser, or enable GitHub Pages (Settings → Pages → main /docs) to serve it.
 
 Demo testing hides regressions. An agent can sound right while tool calls, cost, and latency get worse. agentbench reads run traces from JSONL, scores them, and compares a new set against a baseline. It answers: how often does the agent succeed, how does it fail, and did the latest change make it worse.
 
@@ -127,6 +127,12 @@ Drift verdict on baseline vs drifted: **DRIFT** — success rate dropped 25.0 po
 - **Warnings do not flip the verdict.** Cost and latency regressions matter, but conflating them with quality drift makes the gate noisy. They are reported next to the verdict instead.
 - **Standard library only.** The tool runs anywhere Python does, including locked-down CI. pytest is the only dev dependency.
 - **Bad lines never crash a score run.** Real trace files have partial writes. Errors are counted and named by line; valid runs still score.
+
+## Browser flow checks (`browser/`)
+
+Playwright checks against a local fixture shop: popup dismissal, session
+state, cart verification, checkout stops before payment. Local fixture
+only, no real store. See `browser/README.md`.
 
 ## Limits
 

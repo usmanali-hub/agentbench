@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Fixture Shop</title>
+<style>
+  #popup{position:fixed;inset:0;background:rgba(0,0,0,.6);display:flex;
+    align-items:center;justify-content:center}
+  #popup .box{background:#fff;padding:24px;border-radius:8px}
+</style></head>
+<body>
+  <h1>Fixture Shop</h1>
+  <p id="session">signed out</p>
+  <button id="signin">Sign in</button>
+  <ul>
+    <li>Running shoes <button class="add" data-id="prod_a1">Add to cart</button></li>
+    <li>Trail shoes <button class="add" data-id="prod_b2">Add to cart</button></li>
+  </ul>
+  <p>Cart: <span id="cart-count">0</span></p>
+  <button id="checkout" disabled>Checkout</button>
+  <p id="status"></p>
+
+  <div id="popup" role="dialog" aria-label="Newsletter">
+    <div class="box">
+      <p>Join our newsletter?</p>
+      <button id="popup-close">No thanks</button>
+    </div>
+  </div>
+
+<script>
+  // Local fixture only. Simulates the three things that break browser
+  // agents on real stores: popup over the button, session state,
+  // checkout disabled until the cart has an item.
+  let cart = 0;
+  document.getElementById('popup-close').onclick = () =>
+    document.getElementById('popup').remove();
+  document.getElementById('signin').onclick = () => {
+    localStorage.setItem('session', 'user-1');
+    document.getElementById('session').textContent = 'signed in as user-1';
+  };
+  if (localStorage.getItem('session')) {
+    document.getElementById('session').textContent =
+      'signed in as ' + localStorage.getItem('session');
+  }
+  document.querySelectorAll('.add').forEach(btn => btn.onclick = () => {
+    cart += 1;
+    document.getElementById('cart-count').textContent = cart;
+    document.getElementById('checkout').disabled = false;
+  });
+  document.getElementById('checkout').onclick = () => {
+    document.getElementById('status').textContent =
+      'checkout reached with ' + cart + ' item(s) — payment stops here for a human';
+  };
+</script>
+</body>
+</html>
