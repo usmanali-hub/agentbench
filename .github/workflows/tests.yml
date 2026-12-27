@@ -25,6 +25,8 @@ jobs:
         run: npm run test:shopper
       - name: Lint
         run: npm run lint
+      - name: Run eval CI
+        run: npm run eval:ci
       - name: Run drift check
         run: npm run agentbench -- drift examples/baseline.jsonl examples/drifted.jsonl
   browser:
