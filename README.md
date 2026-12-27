@@ -1,8 +1,51 @@
 # agentbench
 
-Score agent runs, catch drift before users do.
+[![tests](https://github.com/usmanali-hub/agentbench/actions/workflows/tests.yml/badge.svg)](https://github.com/usmanali-hub/agentbench/actions/workflows/tests.yml)
+![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-blue)
+![License MIT](https://img.shields.io/badge/license-MIT-green)
+![Dependencies none](https://img.shields.io/badge/dependencies-none-brightgreen)
 
-agentbench reads agent run traces from JSONL, scores them, and compares a new run set against a baseline to flag regressions. It answers three questions: how often does the agent succeed, how does it fail when it fails, and did the latest change make it worse.
+**Score agent runs, catch drift before users do.**
+
+Demo testing hides regressions. An agent can sound right while tool calls, cost, and latency get worse. agentbench reads run traces from JSONL, scores them, and compares a new set against a baseline. It answers: how often does the agent succeed, how does it fail, and did the latest change make it worse.
+
+**Proof on bundled samples:** success rate **97.5% → 72.5%** caught as DRIFT, tool accuracy 100.0% → 94.7%, p95 latency 3081 ms → 6573 ms, cost per success $0.0150 → $0.0205. 31 tests pass. Sample data is synthetic, stated plainly in Limits below.
+
+```bash
+git clone https://github.com/usmanali-hub/agentbench
+cd agentbench
+python -m agentbench drift examples/baseline.jsonl examples/drifted.jsonl
+```
+
+Real output:
+
+```text
+drift verdict: DRIFT
+
+baseline: 40 runs, success 97.5%, tool accuracy 100.0%, p95 3081 ms
+new:      40 runs, success 72.5%, tool accuracy 94.7%,  p95 6573 ms
+
+failure modes (new): timeout 2, loop 3, wrong_tool 3, bad_args 2, wrong_answer 1
+drift reasons:
+  - success rate dropped 25.0% (97.5% -> 72.5%), over the 5% threshold
+warnings:
+  - cost per successful task changed +37.2% ($0.0150 -> $0.0205)
+  - p95 latency changed +113.3% (3081 ms -> 6573 ms)
+  - tool-call accuracy dropped 5.3% (100.0% -> 94.7%)
+```
+
+## Architecture
+
+```text
+JSONL traces
+  -> traces.py   parse + validate, bad lines named and skipped
+  -> metrics.py  success, tool accuracy, efficiency, latency, cost
+  -> drift.py    failure classification + baseline comparison
+  -> report.py   text / JSON / Markdown
+  -> cli.py      score | drift | report, --fail-on-drift gates CI
+```
+
+Standard library only. No framework, no API key, runs in locked-down CI.
 
 ## What it does
 
