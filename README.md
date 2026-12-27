@@ -25,8 +25,6 @@ npm run demo:e2e                  # reproducible CLI demo + trace + score
 docker compose up --build         # same UI in Docker, health-checked
 ```
 
-![ShopperOS UI](docs/img/shopperos-ui.png)
-
 Modes: no API key = deterministic **scripted-mock planner (not an LLM)**,
 labelled in UI and traces. Set `ANTHROPIC_API_KEY` or `OPENAI_API_KEY`
 server-side for the real Vercel AI SDK agent loop (`SHOPPER_MOCK=1` forces

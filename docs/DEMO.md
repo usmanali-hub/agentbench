@@ -33,7 +33,7 @@ Score the trace yourself: `npm run agentbench -- score demo-trace.jsonl`
 
 ## Option B: web UI
 
-![ShopperOS UI](img/shopperos-ui.png)
+Screenshot captured during Phase 6 verification (UI with verified cart, failure banner, trace, eval dashboard); regenerate by running the UI and the two demo clicks above.
 
 ```bash
 npm ci --ignore-scripts
