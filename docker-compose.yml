@@ -1,0 +1,23 @@
+services:
+  app:
+    build: .
+    ports: ["3000:3000"]
+    environment:
+      # Optional real model. Leave unset for labelled scripted-mock mode.
+      SHOPPER_PROVIDER: ${SHOPPER_PROVIDER:-anthropic}
+      SHOPPER_MODEL: ${SHOPPER_MODEL:-claude-sonnet-4-5}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+  # Optional only: cart store is in-memory today. Postgres is NOT wired yet;
+  # this profile exists so a reviewer can provision the documented target.
+  db:
+    image: postgres:16-alpine
+    profiles: ["postgres"]
+    environment:
+      POSTGRES_DB: shopperos
+      POSTGRES_USER: shopperos
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-local-dev-only}
+    ports: ["5432:5432"]
+    volumes: ["shopperos-db:/var/lib/postgresql/data"]
+volumes:
+  shopperos-db:

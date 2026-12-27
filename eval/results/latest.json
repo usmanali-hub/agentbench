@@ -2,7 +2,7 @@
   "datasetVersion": "shopper-benchmark-v1",
   "model": "scripted-mock (not a real model)",
   "agentVersion": "shopperos-0.2.0",
-  "executedAt": "2026-12-27T20:14:46.743Z",
+  "executedAt": "2026-12-27T20:28:52.030Z",
   "metrics": {
     "tasks": 16,
     "successes": 16,
@@ -23,7 +23,7 @@
     "unnecessaryToolCalls": 0,
     "repeatedToolCalls": 0,
     "p50LatencyMs": 4,
-    "p95LatencyMs": 39,
+    "p95LatencyMs": 35,
     "avgCostPerTaskUsd": 0,
     "costPerSuccessfulTaskUsd": 0,
     "costNote": "mock model, cost 0 by construction; real-model cost not measured",
@@ -47,7 +47,7 @@
     ],
     "statisticallyMeaningful": false,
     "note": "Sample too small / CIs overlap: no statistically meaningful improvement claimed.",
-    "p95LatencyDeltaMs": 1,
+    "p95LatencyDeltaMs": -3,
     "avgCostDeltaUsd": 0,
     "failureBreakdownBaseline": {
       "product_unavailable": 2,

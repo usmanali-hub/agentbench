@@ -51,6 +51,16 @@ npm run agentbench -- drift examples/baseline.jsonl examples/drifted.jsonl</pre>
     <p class="note">TypeScript on Node 22.18+, no runtime dependencies, 31 tests. Add
     <code>--fail-on-drift</code> to gate CI on the verdict.</p>
   </div>
+<div class="card"><h2>ShopperOS (Phases 2-6)</h2>
+<p>Shopping agent on this repo: Vercel AI SDK tools, MCP server, Playwright
+storefront recovery, AgentBench evaluation, Next.js UI with verified cart.
+Fixture catalog, scripted-mock mode labelled; checkout stops before payment.</p>
+<pre>git clone https://github.com/usmanali-hub/agentbench
+cd agentbench
+npm ci --ignore-scripts
+npm run demo:e2e
+npm run build &amp;&amp; npm start   # http://localhost:3000</pre>
+<p class="note">This Pages site is static, so the UI itself runs locally or in Docker.</p></div>
 </main>
 <script>
   const slider = document.getElementById('drop');

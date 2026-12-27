@@ -8,8 +8,12 @@
   "devDependencies": {
     "@eslint/js": "^10.0.1",
     "@playwright/test": "^1.49.0",
+    "@tailwindcss/postcss": "^4.3.5",
     "@types/node": "^22.0.0",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
     "eslint": "^10.17.0",
+    "tailwindcss": "^4.3.5",
     "typescript": "^5.7.0",
     "typescript-eslint": "^8.77.0",
     "vitest": "^5.1.2"
@@ -29,23 +33,30 @@
     "test": "node --test tests/traces.test.ts tests/metrics.test.ts tests/drift.test.ts tests/cli.test.ts",
     "test:browser": "playwright test",
     "typecheck": "tsc --noEmit",
-    "test:shopper": "vitest run tests/shopper.test.ts tests/mcp.test.ts tests/storefront.test.ts tests/eval.test.ts tests/reliability.test.ts",
+    "test:shopper": "vitest run tests/shopper.test.ts tests/mcp.test.ts tests/storefront.test.ts tests/eval.test.ts tests/reliability.test.ts tests/web.test.ts",
     "test:all": "npm test && npm run test:shopper",
-    "lint": "eslint src tests examples browser",
+    "lint": "eslint src tests examples browser app",
     "shopper-demo": "node examples/shopper-demo.ts",
     "mcp": "node src/mcp-server.ts",
     "storefront": "node browser/storefront.ts",
     "eval": "node examples/eval-run.ts",
     "eval:ci": "node examples/eval-run.ts --ci",
-    "test:reliability": "vitest run tests/reliability.test.ts"
+    "test:reliability": "vitest run tests/reliability.test.ts",
+    "dev": "next dev",
+    "build": "next build",
+    "start": "next start",
+    "demo:e2e": "node examples/demo-e2e.ts"
   },
   "type": "module",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "dependencies": {
     "@ai-sdk/anthropic": "^4.0.129",
     "@ai-sdk/openai": "^4.0.145",
     "@modelcontextprotocol/sdk": "^1.32.3",
     "ai": "^7.1.21",
+    "next": "^16.5.3",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
     "zod": "^4.6.7"
   }
 }

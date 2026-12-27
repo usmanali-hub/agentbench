@@ -6,7 +6,42 @@
 
 **ShopperOS shopping agent + agentbench evaluation. Verified cart state, never trust the agent claim.**
 
-**Live demo:** https://usmanali-hub.github.io/agentbench/ — static page, synthetic sample numbers, slider shows the drift threshold.
+**Static drift demo:** https://usmanali-hub.github.io/agentbench/ — synthetic sample numbers, slider shows the drift threshold. The full ShopperOS web UI runs locally / in Docker (below); it is not hosted on GitHub Pages because it needs the server API.
+
+## ShopperOS web UI (Phase 6)
+
+Next.js + Tailwind interface connected to the real backend: natural-language
+requests, products and comparisons from catalog tool results only, follow-up
+questions ("compare them", "add the second one"), verified cart, failure and
+recovery banner, execution trace inspector, and an AgentBench dashboard fed
+by `eval/results/latest.json` (actual benchmark execution). Checkout
+preparation stops before payment. The catalog and storefront are fixtures,
+labelled in the UI; this is not a live store.
+
+```bash
+npm ci --ignore-scripts
+npm run build && npm start        # http://localhost:3000
+npm run demo:e2e                  # reproducible CLI demo + trace + score
+docker compose up --build         # same UI in Docker, health-checked
+```
+
+![ShopperOS UI](docs/img/shopperos-ui.png)
+
+Modes: no API key = deterministic **scripted-mock planner (not an LLM)**,
+labelled in UI and traces. Set `ANTHROPIC_API_KEY` or `OPENAI_API_KEY`
+server-side for the real Vercel AI SDK agent loop (`SHOPPER_MOCK=1` forces
+mock). Keys never reach the browser. See `docs/ARCHITECTURE.md` for system
+design, MCP contracts, trace schema, evaluation methodology, reliability and
+security boundaries, and `docs/DEMO.md` for the walkthrough.
+
+Environment (`.env.example`): `SHOPPER_PROVIDER` (anthropic|openai),
+`SHOPPER_MODEL`, `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `SHOPPER_MOCK`,
+`SHOPPER_SESSION_ID`, `SHOPPER_TRACE_FILE`. Cart store is in-memory;
+Postgres is an optional docker-compose profile, documented but not wired
+(`CartRepository` in `src/shopper/service.ts` is the seam). Health check:
+`GET /api/health`. Vercel: `vercel.json` included; set the same env vars in
+the Vercel project (server-side) and deploy — no deployment is claimed here
+unless verified live.
 
 Demo testing hides regressions. An agent can sound right while tool calls, cost, and latency get worse. agentbench reads run traces from JSONL, scores them, and compares a new set against a baseline. It answers: how often does the agent succeed, how does it fail, and did the latest change make it worse.
 
