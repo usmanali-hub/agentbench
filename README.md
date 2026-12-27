@@ -3,9 +3,8 @@
 ![TypeScript](https://img.shields.io/badge/typescript-5.x-blue)
 ![Node 22.18+](https://img.shields.io/badge/node-22.18%2B-green)
 ![License MIT](https://img.shields.io/badge/license-MIT-green)
-![Runtime dependencies none](https://img.shields.io/badge/runtime%20dependencies-none-brightgreen)
 
-**Score agent runs, catch drift before users do. TypeScript, Node, no runtime dependencies.**
+**ShopperOS shopping agent + agentbench evaluation. Verified cart state, never trust the agent claim.**
 
 **Live demo:** https://usmanali-hub.github.io/agentbench/ — static page, synthetic sample numbers, slider shows the drift threshold.
 
@@ -73,7 +72,7 @@ JSONL traces
   -> src/cli.ts      score | drift | report, --fail-on-drift gates CI
 ```
 
-TypeScript on Node 22.18+, which runs the `.ts` sources directly. No runtime dependencies, no framework, no API key, runs in locked-down CI. `npm run typecheck` runs `tsc --noEmit` (dev dependencies only).
+TypeScript on Node 22.18+. Eval core has no runtime dependencies; ShopperOS uses Vercel AI SDK + Zod. No API key needed for mock demo/tests.
 
 ## What it does
 
@@ -156,7 +155,7 @@ Drift verdict on baseline vs drifted: **DRIFT** — success rate dropped 25.0 po
 - **Nearest-rank percentiles** for p50/p95: simple, deterministic, and honest on small samples where interpolation invents precision.
 - **Thresholds are absolute percentage points, not relative.** A drop from 97.5% to 92.5% and a drop from 60% to 55% both matter the same way to users. Both thresholds are CLI flags (`--success-drop`, `--mode-shift`).
 - **Warnings do not flip the verdict.** Cost and latency regressions matter, but conflating them with quality drift makes the gate noisy. They are reported next to the verdict instead.
-- **No runtime dependencies.** The tool runs anywhere Node 22.18+ does, including locked-down CI. TypeScript and Playwright are dev dependencies only.
+- **Eval core dependency-free.** ShopperOS adds `ai`, provider packages, `zod`.
 - **Bad lines never crash a score run.** Real trace files have partial writes. Errors are counted and named by line; valid runs still score.
 
 ## Browser flow checks (`browser/`)
@@ -182,3 +181,27 @@ npm test
 ## License
 
 MIT. See [LICENSE](LICENSE).
+
+
+## ShopperOS (Phase 2)
+
+Working shopping agent on Vercel AI SDK. Deterministic fixture catalog (36 products, labelled fixture, not a real store), in-memory cart behind a repository interface, structured tools with Zod input/output validation: `search_products`, `get_product`, `compare_products`, `add_to_cart`, `get_cart`, `remove_from_cart`, `prepare_checkout` (stops before payment, approval required).
+
+Central rule in code: `add_to_cart` succeeds only after cart state is re-read and product ID + quantity verified. A model claim of "added" without verified state is corrected and flagged `hallucinated_success` in the trace. Loop guard blocks repeated identical calls; max steps bounded; missing shoe size asks a clarifying question before any tool call.
+
+```bash
+npm ci
+npm run shopper-demo          # mock model, no key, prints verified cart + trace JSONL
+npm run test:shopper          # Vitest, deterministic mock model
+npm run lint && npm run typecheck
+# Real model (env key only, never committed):
+SHOPPER_PROVIDER=anthropic ANTHROPIC_API_KEY=... npm run shopper-demo -- --real "running shoes size 10 under $100"
+# Score the emitted trace with agentbench:
+npm run agentbench -- score trace.jsonl
+```
+
+Trace v2 (`src/shopper/trace.ts`) is a superset of the agentbench JSONL format: agent/prompt version, model provider+model, per-step args/result/verification/failure category/duration, outcome = verified cart state. Old scorer reads it unchanged.
+
+Architecture: `src/shopper/catalog.ts` fixture catalog, `service.ts` service layer (MCP/Playwright reuse it in Phase 3), `tools.ts` one tool registry + validation, `agent.ts` AI SDK tool loop + guards, `provider.ts` env-configured Anthropic/OpenAI, `trace.ts` trace v2.
+
+Limits Phase 2: fixture catalog, in-memory cart (no Postgres yet), no MCP server, no browser storefront, no frontend, no real payment. Those are Phases 3-6.
