@@ -25,8 +25,8 @@ jobs:
         run: npm run test:shopper
       - name: Lint
         run: npm run lint
-    - name: Build
-      run: npm run build
+      - name: Build
+        run: npm run build
       - name: Run eval CI
         run: npm run eval:ci
       - name: Run drift check
