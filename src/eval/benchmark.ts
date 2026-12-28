@@ -103,8 +103,13 @@ export async function runBenchmark(tasks: BenchTask[], agentVersion = "shopperos
  * decides tools. Requires configured provider key; throws ProviderConfigError
  * when absent. Never substitutes mock results.
  */
-export async function runBenchmarkRealModel(tasks: BenchTask[], env: NodeJS.ProcessEnv = process.env): Promise<TaskResult[]> {
-  const { model, provider, modelId } = modelFromEnv(env);
+export async function runBenchmarkRealModel(
+  tasks: BenchTask[], env: Record<string, string | undefined> = process.env,
+  /** Test injection only; production callers omit it and a configured
+   *  provider key is required (no key = ProviderConfigError, no mock). */
+  injected?: { model: ReturnType<typeof modelFromEnv>["model"]; provider: string; modelId: string },
+): Promise<TaskResult[]> {
+  const { model, provider, modelId } = injected ?? modelFromEnv(env);
   const results: TaskResult[] = [];
   for (const task of tasks) {
     const r = await runShopperAgent({
@@ -116,6 +121,10 @@ export async function runBenchmarkRealModel(tasks: BenchTask[], env: NodeJS.Proc
     const cartOk = cartMatchesExpected(r.cart.items, task.expected.cart);
     const outcomeOk = r.trace.actual_outcome === task.expected.outcome ||
       (task.expected.outcome === "needs_clarification" && r.trace.status === "needs_clarification");
+    // Same assertion as scripted mode: an expected failure category
+    // must actually occur in the trace for the task to succeed.
+    const failureOk = !task.expected.expectFailureCategory ||
+      r.trace.steps.some((x) => x.failureCategory === task.expected.expectFailureCategory);
     const selected = [...new Set(r.trace.steps.flatMap((x) => {
       const ids: string[] = [];
       if (x.tool === "add_to_cart") ids.push(String((x.args as { productId?: string }).productId));
@@ -126,8 +135,8 @@ export async function runBenchmarkRealModel(tasks: BenchTask[], env: NodeJS.Proc
     }))];
     const hadFailure = r.trace.steps.some((x) => !x.ok);
     results.push({
-      taskId: task.id, category: task.category, success: cartOk && outcomeOk,
-      ...(cartOk && outcomeOk ? {} : { failureCategory: r.trace.failure_category ?? "assertion_failed" }),
+      taskId: task.id, category: task.category, success: cartOk && outcomeOk && failureOk,
+      ...(cartOk && outcomeOk && failureOk ? {} : { failureCategory: r.trace.failure_category ?? "assertion_failed" }),
       trace: r.trace, cart, selectedProductIds: selected,
       recoveryAttempted: Boolean(task.expected.recovery) && hadFailure,
       recoverySucceeded: Boolean(task.expected.recovery) && hadFailure && cartOk && outcomeOk,

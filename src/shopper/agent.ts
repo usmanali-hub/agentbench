@@ -155,13 +155,18 @@ export function verifyFinalClaim(opts: {
     for (const s of opts.steps) harvest(s.result);
     const text = opts.text.toLowerCase();
     const mentionedIds: string[] = [];
-    const mentionPos: Array<{ id: string; pos: number }> = [];
+    const mentionPos: Array<{ id: string; pos: number; end: number }> = [];
     for (const [id, name] of known) {
-      const positions = [text.indexOf(name.toLowerCase()), text.indexOf(id.toLowerCase())]
-        .filter((x) => x >= 0);
-      if (!positions.length) continue;
+      let found = false;
+      for (const needle of [name.toLowerCase(), id.toLowerCase()]) {
+        if (!needle) continue;
+        for (let x = text.indexOf(needle); x >= 0; x = text.indexOf(needle, x + needle.length)) {
+          found = true;
+          mentionPos.push({ id, pos: x, end: x + needle.length });
+        }
+      }
+      if (!found) continue;
       mentionedIds.push(id);
-      for (const x of positions) mentionPos.push({ id, pos: x });
       // Named product must be net-added this run and every variant
       // of it exact in the final cart.
       if (netAddedForProduct(id) <= 0 || !exactFor(id))
@@ -169,25 +174,61 @@ export function verifyFinalClaim(opts: {
     }
     // EVERY claimed size must bind to a variant actually net-added
     // this run and exact in the final cart: adding size M never
-    // verifies a size L claim, and claiming "size L and M" when only
-    // L was added fails. Each claim binds to the nearest product
-    // named before it (or the touched products when none is named).
+    // verifies a size L claim. A size expression may list any number
+    // of sizes ("sizes L, M, and S", "sizes 8, 9, 10, and 11"); every
+    // listed size is validated, not just the first two.
+    //
+    // Product association: the claim must share a phrase segment
+    // (text between commas / "and" / sentence breaks, with size
+    // expressions masked out so their own separators do not split)
+    // with exactly one mentioned product. This binds size-before-
+    // product ("size L Rain Jacket and size 10 Trail Shoe") and
+    // product-before-size alike, and swapped sizes fail. If the
+    // segment names no product, the claim is accepted only when the
+    // whole response mentions a single product (or, with no product
+    // named, a single product was touched). With multiple products
+    // and no unambiguous association the claim is rejected instead
+    // of falling back to any touched/mentioned product.
     const sizeTok = "(?:xxl|xl|xs|[sml]|\\d+(?:\\.\\d+)?)(?![a-z0-9])";
-    const sizeRe = new RegExp(
-      `\\bsizes?\\s*[:#]?\\s*(${sizeTok})(?:\\s*(?:and|,|&|/)\\s*(${sizeTok}))?`, "gi");
-    for (const m of opts.text.matchAll(sizeRe)) {
-      const before = mentionPos.filter((x) => x.pos < m.index)
-        .sort((a, b) => b.pos - a.pos)[0];
-      const scope = before ? [before.id]
-        : mentionedIds.length ? mentionedIds : [...touchedProducts];
-      for (const claimedRaw of [m[1], m[2]]) {
-        if (!claimedRaw) continue;
-        const claimed = claimedRaw.toLowerCase();
-        const bound = [...netAdded.entries()].some(([k, q]) =>
-          q > 0 && scope.includes(vPid(k)) &&
-          vSize(k).toLowerCase() === claimed && exactVariant(k));
-        if (!bound)
+    const sizeList = `${sizeTok}(?:\\s*(?:,|&|/)\\s*(?:and\\s+)?${sizeTok}|\\s+and\\s+${sizeTok}|\\s+${sizeTok})*`;
+    const sizeRe = new RegExp(`\\bsizes?\\s*[:#]?\\s*(${sizeList})`, "gi");
+    const sizeClaims = [...opts.text.matchAll(sizeRe)];
+    if (sizeClaims.length) {
+      // Mask claim spans (same length) so list separators inside a
+      // claim are not mistaken for phrase boundaries.
+      const masked = text.split("");
+      for (const m of sizeClaims)
+        for (let i = m.index; i < m.index + m[0].length; i++) masked[i] = " ";
+      const maskedText = masked.join("");
+      const boundaries: Array<{ start: number; end: number }> = [];
+      for (const b of maskedText.matchAll(/[,;.!?\n]|\band\b/g))
+        boundaries.push({ start: b.index, end: b.index + b[0].length });
+      const distinctMentioned = [...new Set(mentionedIds)];
+      for (const m of sizeClaims) {
+        const segStart = boundaries.filter((b) => b.end <= m.index)
+          .reduce((acc, b) => Math.max(acc, b.end), 0);
+        const segEnd = boundaries.filter((b) => b.start >= m.index + m[0].length)
+          .reduce((acc, b) => Math.min(acc, b.start), text.length);
+        const segProducts = [...new Set(mentionPos
+          .filter((x) => x.pos >= segStart && x.pos < segEnd).map((x) => x.id))];
+        let scope: string[];
+        if (segProducts.length === 1) scope = segProducts;
+        else if (segProducts.length > 1)
           return { allowed: false, category: "hallucinated_success", verifiedAdd: false };
+        else if (distinctMentioned.length === 1) scope = distinctMentioned;
+        else if (distinctMentioned.length === 0 && touchedProducts.size === 1)
+          scope = [...touchedProducts];
+        else // multiple products, ambiguous association: reject
+          return { allowed: false, category: "hallucinated_success", verifiedAdd: false };
+        const claimedSizes = [...m[1]!.matchAll(new RegExp(sizeTok, "gi"))]
+          .map((t) => t[0].toLowerCase());
+        for (const claimed of claimedSizes) {
+          const bound = [...netAdded.entries()].some(([k, q]) =>
+            q > 0 && scope.includes(vPid(k)) &&
+            vSize(k).toLowerCase() === claimed && exactVariant(k));
+          if (!bound)
+            return { allowed: false, category: "hallucinated_success", verifiedAdd: false };
+        }
       }
     }
   }

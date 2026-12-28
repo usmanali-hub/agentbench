@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { MockLanguageModelV4 } from "ai/test";
 import { runShopperAgent, boundHistory, verifyFinalClaim } from "../src/shopper/agent.ts";
 import { resolveProvider, estimateCostUsd, ProviderConfigError } from "../src/shopper/provider.ts";
-import { computeMetrics, runBenchmark, cartMatchesExpected, type BenchTask, type TaskResult } from "../src/eval/benchmark.ts";
+import { computeMetrics, runBenchmark, runBenchmarkRealModel, scriptedMockModel, cartMatchesExpected, type BenchTask, type TaskResult } from "../src/eval/benchmark.ts";
 import { ShopperService } from "../src/shopper/service.ts";
 import {
   issueSessionCookie, sessionFromCookie, checkRateLimit, checkModelBudget,
@@ -528,5 +528,186 @@ describe("audit fixes: service idempotency exact, multi-size claims, variant eva
     const [r] = await runBenchmark([task]);
     expect(r!.cart).toEqual({ "shoe-run-1|9": 1 });
     expect(r!.success).toBe(false);
+  });
+});
+
+describe("size-claim lists and product association", () => {
+  const sizedCart = (items: Array<[string, string, string | undefined, number]>): Cart => ({
+    items: items.map(([productId, name, size, quantity]) => ({
+      productId, name, quantity, unitPriceUsd: 10, ...(size ? { size } : {}),
+    })),
+    subtotalUsd: 10, itemCount: items.length,
+  });
+  const addV = (productId: string, size: string) =>
+    ({ tool: "add_to_cart", args: { productId, quantity: 1, size }, ok: true });
+  const known2 = [
+    { id: "shoe-1", name: "Trail Shoe" },
+    { id: "jacket-1", name: "Rain Jacket" },
+  ];
+
+  it("three or more claimed sizes: one not added rejected, all added allowed", () => {
+    const text = "Added Rain Jacket in sizes L, M, and S to your cart.";
+    expect(verifyFinalClaim({
+      text,
+      cart: sizedCart([["jacket-1", "Rain Jacket", "L", 1], ["jacket-1", "Rain Jacket", "M", 1]]),
+      steps: [addV("jacket-1", "L"), addV("jacket-1", "M")], knownProducts: known2,
+    }).allowed).toBe(false);
+    expect(verifyFinalClaim({
+      text,
+      cart: sizedCart([
+        ["jacket-1", "Rain Jacket", "L", 1], ["jacket-1", "Rain Jacket", "M", 1],
+        ["jacket-1", "Rain Jacket", "S", 1],
+      ]),
+      steps: [addV("jacket-1", "L"), addV("jacket-1", "M"), addV("jacket-1", "S")],
+      knownProducts: known2,
+    }).allowed).toBe(true);
+    // Numeric list of four: last size never added.
+    expect(verifyFinalClaim({
+      text: "Added Trail Shoe in sizes 8, 9, 10, and 11 to your cart.",
+      cart: sizedCart([
+        ["shoe-1", "Trail Shoe", "8", 1], ["shoe-1", "Trail Shoe", "9", 1],
+        ["shoe-1", "Trail Shoe", "10", 1],
+      ]),
+      steps: [addV("shoe-1", "8"), addV("shoe-1", "9"), addV("shoe-1", "10")],
+      knownProducts: known2,
+    }).allowed).toBe(false);
+  });
+
+  it("size before product name binds to that product", () => {
+    const steps = [addV("shoe-1", "10"), addV("jacket-1", "L")];
+    const cart = sizedCart([
+      ["shoe-1", "Trail Shoe", "10", 1], ["jacket-1", "Rain Jacket", "L", 1],
+    ]);
+    expect(verifyFinalClaim({
+      text: "Added size L Rain Jacket and size 10 Trail Shoe to your cart.",
+      cart, steps, knownProducts: known2,
+    }).allowed).toBe(true);
+    // Same sizes, products swapped after them: rejected.
+    expect(verifyFinalClaim({
+      text: "Added size 10 Rain Jacket and size L Trail Shoe to your cart.",
+      cart, steps, knownProducts: known2,
+    }).allowed).toBe(false);
+  });
+
+  it("two products with sizes swapped in response rejected", () => {
+    const steps = [addV("shoe-1", "10"), addV("jacket-1", "L")];
+    const cart = sizedCart([
+      ["shoe-1", "Trail Shoe", "10", 1], ["jacket-1", "Rain Jacket", "L", 1],
+    ]);
+    expect(verifyFinalClaim({
+      text: "Added Rain Jacket size 10 and Trail Shoe size L to your cart.",
+      cart, steps, knownProducts: known2,
+    }).allowed).toBe(false);
+  });
+
+  it("correct multi-product multi-size claims pass; ambiguous association rejected", () => {
+    const steps = [
+      addV("jacket-1", "L"), addV("jacket-1", "M"),
+      addV("shoe-1", "9"), addV("shoe-1", "10"), addV("shoe-1", "11"),
+    ];
+    const cart = sizedCart([
+      ["jacket-1", "Rain Jacket", "L", 1], ["jacket-1", "Rain Jacket", "M", 1],
+      ["shoe-1", "Trail Shoe", "9", 1], ["shoe-1", "Trail Shoe", "10", 1],
+      ["shoe-1", "Trail Shoe", "11", 1],
+    ]);
+    expect(verifyFinalClaim({
+      text: "Added Rain Jacket in sizes L and M and Trail Shoe in sizes 9, 10, and 11 to your cart.",
+      cart, steps, knownProducts: known2,
+    }).allowed).toBe(true);
+    expect(verifyFinalClaim({
+      text: "Added sizes L and M Rain Jacket and sizes 9, 10, and 11 Trail Shoe to your cart.",
+      cart, steps, knownProducts: known2,
+    }).allowed).toBe(true);
+    // Sizes detached from both products: ambiguous, rejected even
+    // though every claimed size exists somewhere in the cart.
+    expect(verifyFinalClaim({
+      text: "Added Rain Jacket and Trail Shoe to your cart. Sizes L and 10.",
+      cart, steps, knownProducts: known2,
+    }).allowed).toBe(false);
+    expect(verifyFinalClaim({
+      text: "Added Rain Jacket and Trail Shoe, size L, to your cart.",
+      cart, steps, knownProducts: known2,
+    }).allowed).toBe(false);
+  });
+});
+
+describe("real-model eval expectFailureCategory consistency", () => {
+  const failTask = (expectFailureCategory: string): BenchTask => ({
+    id: "real-fail-1", category: "incorrect-product",
+    request: "add the nonexistent product",
+    script: [
+      { tool: "get_product", input: { productId: "nope-1" } },
+      { text: "That product was not found." },
+    ],
+    expected: {
+      cart: {}, acceptableProductIds: [], expectedTools: ["get_product"],
+      optimalSteps: 1, outcome: "no_cart_change", expectFailureCategory,
+    },
+  });
+  it("no provider key: throws, never substitutes mock", async () => {
+    await expect(runBenchmarkRealModel([failTask("product_not_found")], {}))
+      .rejects.toBeInstanceOf(ProviderConfigError);
+  });
+  it("mock-injected model: expected failure category must occur", async () => {
+    const task = failTask("product_not_found");
+    const injected = { model: scriptedMockModel(task), provider: "mock", modelId: "test-mock" };
+    const [ok] = await runBenchmarkRealModel([task], {}, injected);
+    expect(ok!.success).toBe(true);
+    // Same run, wrong expected category: task must fail, matching
+    // scripted-mode assertion.
+    const wrong = failTask("product_unavailable");
+    const [bad] = await runBenchmarkRealModel([wrong], {},
+      { model: scriptedMockModel(wrong), provider: "mock", modelId: "test-mock" });
+    expect(bad!.success).toBe(false);
+  });
+});
+
+describe("size-claim additional cases (5-6)", () => {
+  const sizedCart = (items: Array<[string, string, string | undefined, number]>): Cart => ({
+    items: items.map(([productId, name, size, quantity]) => ({
+      productId, name, quantity, unitPriceUsd: 10, ...(size ? { size } : {}),
+    })),
+    subtotalUsd: 10, itemCount: items.length,
+  });
+  const addV = (productId: string, size: string) =>
+    ({ tool: "add_to_cart", args: { productId, quantity: 1, size }, ok: true });
+  const known2 = [
+    { id: "shoe-1", name: "Trail Shoe" },
+    { id: "jacket-1", name: "Rain Jacket" },
+  ];
+  it("5. single-size behavior preserved, incl. no product named", () => {
+    expect(verifyFinalClaim({
+      text: "Added Rain Jacket size L to your cart.",
+      cart: sizedCart([["jacket-1", "Rain Jacket", "L", 1]]),
+      steps: [addV("jacket-1", "L")], knownProducts: known2,
+    }).allowed).toBe(true);
+    // No product named, one touched product: binds to it.
+    expect(verifyFinalClaim({
+      text: "Added size L to your cart.",
+      cart: sizedCart([["jacket-1", "Rain Jacket", "L", 1]]),
+      steps: [addV("jacket-1", "L")], knownProducts: known2,
+    }).allowed).toBe(true);
+    // No product named, two touched products: ambiguous, rejected.
+    expect(verifyFinalClaim({
+      text: "Added size L to your cart.",
+      cart: sizedCart([["jacket-1", "Rain Jacket", "L", 1], ["shoe-1", "Trail Shoe", "10", 1]]),
+      steps: [addV("jacket-1", "L"), addV("shoe-1", "10")], knownProducts: known2,
+    }).allowed).toBe(false);
+  });
+  it("6. slash and space separated size lists fully validated", () => {
+    expect(verifyFinalClaim({
+      text: "Added Rain Jacket in sizes L/M/S to your cart.",
+      cart: sizedCart([["jacket-1", "Rain Jacket", "L", 1], ["jacket-1", "Rain Jacket", "M", 1]]),
+      steps: [addV("jacket-1", "L"), addV("jacket-1", "M")], knownProducts: known2,
+    }).allowed).toBe(false);
+    expect(verifyFinalClaim({
+      text: "Added Trail Shoe in sizes 9 10 11 to your cart.",
+      cart: sizedCart([
+        ["shoe-1", "Trail Shoe", "9", 1], ["shoe-1", "Trail Shoe", "10", 1],
+        ["shoe-1", "Trail Shoe", "11", 1],
+      ]),
+      steps: [addV("shoe-1", "9"), addV("shoe-1", "10"), addV("shoe-1", "11")],
+      knownProducts: known2,
+    }).allowed).toBe(true);
   });
 });
