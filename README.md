@@ -1,5 +1,9 @@
 # agentbench
 
+**Agent evals that catch drift before release | Quality 97.5% → 72.5% flagged in CI | ShopperOS verified cart, never trust the agent claim**
+
+By [Usman Ali](https://github.com/usmanali-hub) — Senior AI Engineer | Agents, RAG and evals in production · [Portfolio](https://usmanali-hub.github.io/Ai-portfolio/)
+
 ![TypeScript](https://img.shields.io/badge/typescript-5.x-blue)
 ![Node 22.18+](https://img.shields.io/badge/node-22.18%2B-green)
 ![License MIT](https://img.shields.io/badge/license-MIT-green)
